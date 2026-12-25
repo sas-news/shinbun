@@ -17,6 +17,7 @@ uv run pytest -n auto
 | `model.py` | 原稿と設定の型、Markdownの読み込み、広告の棚の読み込み |
 | `text.py` | 縦中横、禁則、行の詰め |
 | `sections.py` | 面の型 |
+| `guide.md` / `guide.py` | 紙面づくりの手引き、分量の目安、足りない紙面への助言。割り付けを変えたら目安を測り直す |
 | `layout.py` | 1面分の割り付けの探索と採点 |
 | `compose.py` | 記事の面への振り分け、描画、結果の報告 |
 | `furniture.py` | 題字、欄外、天気、表、番組表、広告 |

@@ -39,10 +39,12 @@ def check_pages(pages):
                     continue
                 cap += 0 if t and d == 0 else e - s - (q.kind == "box")
                 if q.kind == "box" or d < t + q.head.rows:
-                    ph = q.photo and q.photo[0] <= q.a + d < q.photo[0] + q.photo[1]
                     if not (t and d == 0):
                         put(q.a + d, q.s, s)
-                        assert s - q.s == q.head.w + (q.photo[3] if ph else 0)
+                        assert s - q.s == q.head.w                # 本文は必ず見出しの隣から始まる
+                if q.photo and q.photo[0] <= q.a + d < q.photo[0] + q.photo[1]:
+                    assert q.photo[2] + q.photo[3] == e - (q.kind == "box") and q.photo[2] >= s
+                    cap -= q.photo[3]
             if q.art >= 0:
                 n = len(pg.items[q.art].body.at(q.n))
                 assert n <= q.n <= cap <= q.n + 4, "本文があふれる"
@@ -153,7 +155,7 @@ def test_mcp_tools(tmp_path, monkeypatch):
         p = StdioServerParameters(command=sys.executable, args=["-m", "shinbun.mcp_server"], env={"SHINBUN_OUT": str(tmp_path), **{k: v for k, v in os.environ.items() if k == "SHINBUN_FONTS"}})
         async with stdio_client(p) as (r, w), ClientSession(r, w) as s:
             await s.initialize()
-            assert {t.name for t in (await s.list_tools()).tools} == {"get_spec", "check_newspaper", "render_newspaper"}
+            assert {t.name for t in (await s.list_tools()).tools} == {"get_guide", "get_spec", "check_newspaper", "render_newspaper"}
             res = await s.call_tool("render_newspaper", {"edition": {"articles": [{"headline": "試験の記事", "body": LONG}]}})
             assert not res.is_error, res.content
             return json.loads(res.content[0].text)
@@ -182,12 +184,41 @@ def test_ad_shelf(tmp_path):
     pool.begin(1, "1面")
     assert pool.pick(150, 100).label == "必ず"                       # 必ず載せる広告が先
     assert pool.pick(150, 100, strip=False).label == "photo"         # 面の条件が合わない広告は出ない
-    assert pool.pick(30, 200, strip=False) is None                   # 形の合わない画像は入れない
+    assert pool.pick(30, 40, strip=False) is None                    # 小さくて読めない枠には入れない
     pool.begin(2, "文化")
     assert pool.pick(30, 200, strip=False).label == "文化だけ"
     (d / "b.toml").write_text(encoding="utf-8", data='[[ads]]\nimage = "nai.png"\n')
     with pytest.raises(FileNotFoundError):
         load_ads(d)
+
+
+@pytest.mark.parametrize("w,h", [(136, 127), (136, 62), (273, 84), (60, 170), (150, 100), (140, 100)])
+def test_image_ads_leave_no_blank(w, h):
+    """画像広告は比率を保ち、余りには別の広告を組めるだけの大きさがある。"""
+    from shinbun import furniture as fu
+    for asp in (1.5, 1.0, .6):
+        iw, ih, how = fu.image_fit(asp, w, h)
+        assert iw <= w + 1e-6 and ih <= h + 1e-6
+        if how == "split":
+            assert abs(iw / ih - asp) < 1e-6 and max(w - iw, h - ih) >= fu.MIN_AD
+        elif how == "snug":
+            assert (iw, ih) == (w, h) and abs(w / h / asp - 1) < .06
+
+
+def test_advice(tmp_path, capsys):
+    """薄い紙面は ready にならず、直す記事が分かる。見本はそのまま出せる。"""
+    thin = {"articles": [dict(headline=f"短い記事その{i}", body=LONG[:120], priority=min(i, 4)) for i in range(1, 7)]}
+    rep = compose.build(make_edition(thin), load_config(), tmp_path, None)
+    assert rep["ready"] is False and "短い記事その1" in " ".join(rep["advice"])
+    ed, base = load_edition(str(SAMPLE.parent / "full.md"))
+    assert compose.build(ed, load_config(), base, None)["ready"] is True
+    assert cli.main(["guide"]) == 0
+    assert "分量の目安" in capsys.readouterr().out
+
+
+def test_headline_keeps_words():
+    from shinbun.layout import split_headline
+    assert not any(x.endswith("MiniCP") or x.startswith("-o") for x in split_headline("MiniCPM-o 5.5公開", 38, 17))
 
 
 def test_tv_reports_dropped_details(tmp_path, capsys):

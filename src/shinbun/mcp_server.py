@@ -3,14 +3,23 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from mcp.server.mcpserver import MCPServer
+from . import guide
 from .cli import spec, to_png
 from .compose import build
 from .model import Edition, load_config, make_edition
 
 mcp = MCPServer("shinbun", instructions=(
-    "記事を渡すと日本の新聞のPDFを作る。手順: get_spec で必要な本数と字数を見る → 記事を書く → "
-    "render_newspaper に渡す。割り付けや見出しの大きさは自動なので指示しなくてよい。"))
+    "記事を渡すと日本の新聞のPDFを作る。手順: get_guide で紙面づくりの手引きを読む → get_spec で書式を見る → "
+    "材料を集めて記事を書く → check_newspaper の ready が true になるまで advice に従って直す → render_newspaper に渡す。"
+    "短い要約を並べただけでは広告だらけの紙面になる。材料が足りないときは面を減らし、事実を作らない。"
+    "割り付けや見出しの大きさは自動なので指示しなくてよい。"))
 OUT = Path(os.environ.get("SHINBUN_OUT", Path.home() / "shinbun")).resolve()
+
+
+@mcp.tool()
+def get_guide() -> str:
+    """紙面づくりの手引き。必要な分量、記事と見出しの書き方、手順、点検項目。記事を書く前に必ず読む。"""
+    return guide.text()
 
 
 @mcp.tool()
@@ -21,7 +30,7 @@ def get_spec(paper: str = "a3") -> dict:
 
 @mcp.tool()
 def check_newspaper(edition: Edition, paper: str = "a3") -> dict:
-    """PDFを作らずに、各記事が何面のどこに何行で入るかを返す。"""
+    """PDFを作らずに、各記事が何面のどこに何行で入るかを返す。readyがfalseなら、adviceに従って記事を直してもう一度呼ぶ。"""
     return build(make_edition(edition.model_dump(mode="json")), load_config(paper), OUT, None)
 
 

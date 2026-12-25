@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
-from PIL import Image
 from .ink import Ink
 from .model import Ad, Edition, Weather
 from .text import units
@@ -121,7 +120,7 @@ def _icon(k, sky, x, y, r):
         c.set_line_width(r * .14)
         c.move_to(x, y)
         c.line_to(x, y + r * .75)
-        c.arc_negative(x - r * .2, y + r * .75, r * .2, 0, math.pi)
+        c.arc(x - r * .2, y + r * .75, r * .2, 0, math.pi)      # 柄の先は下へ回して上向きに返す
         c.stroke()
     elif "晴" in sky:
         _sun(c, x, y, r)
@@ -397,10 +396,34 @@ def book_ad(k: Ink, ad: Ad, x, y, w, h, i):
         k.vtext("mincho", us[j:j + per], x + w * .24 - (j // per) * size * 1.35, y + 2.5, size, size)
 
 
-def text_ad(k: Ink, ad: Ad, base: Path, x, y, w, h, i, color=False):
-    if ad.image:
-        k.image(base / ad.image, x, y, w, h, color, contain=True)
-        return
+SNUG = .05         # 縦横比の差がこれ以下なら、枠いっぱいに伸ばしても気にならない
+MIN_AD = 24        # 画像の横や下に、別の広告を組める最小の幅と高さ(mm)
+MIN_IMAGE = 1500   # 画像広告の最小の面積(mm2)
+AD_GAP = 1.2
+
+
+def image_fit(asp, w, h):
+    """画像の比率を保って枠に置く。(幅, 高さ, 収まり方)。
+
+    snug は枠いっぱい。split は残りに別の広告を組める。loose は半端な空きが残る。
+    """
+    iw, ih = min(w, h * asp), min(h, w / asp)
+    if abs(math.log(asp * h / w)) <= SNUG:
+        return w, h, "snug"
+    rest = max(w - iw, h - ih) - AD_GAP
+    return iw, ih, "split" if rest >= MIN_AD else "loose"
+
+
+def image_ad(k: Ink, ad: Ad, base: Path, x, y, w, h, color=False):
+    """枠いっぱいに置く。形が合わないときは、余りを白く残さず地紋で埋める。"""
+    iw, ih, how = image_fit(ad.aspect(base), w, h)
+    if how != "snug":
+        k.pattern(x, y, w, h, "seigaiha", .72, 3.4)
+    k.image(base / ad.image, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih, color, stretch=True)
+    k.rect(x, y, w, h, .2)
+
+
+def text_ad(k: Ink, ad: Ad, x, y, w, h, i):
     st = i % 3
     k.rect(x, y, w, h, .5 if st == 0 else .2)
     if st == 0:                                                 # 二重枠。中身は内側の枠より内に置く
@@ -477,7 +500,7 @@ def text_ad(k: Ink, ad: Ad, base: Path, x, y, w, h, i, color=False):
 def full_ad(k: Ink, ad: Ad, base: Path, x, y, w, h, color=False):
     """全面広告。画像がなければ、大きな縦の文句で組む。"""
     if ad.image:
-        k.image(base / ad.image, x, y, w, h, color, contain=True)
+        image_ad(k, ad, base, x, y, w, h, color)
         return
     foot = 34
     k.pattern(x, y, w, h - foot, "seigaiha", .72, 7)
@@ -536,8 +559,15 @@ class AdPool:
         """枠と画像の形の合わなさ。文字の広告はどの形にも組める。"""
         if not a.image:
             return .25
-        with Image.open(self.base / a.image) as im:
-            return abs(math.log(im.width / im.height * h / w))
+        asp = a.aspect(self.base)
+        iw, ih, how = image_fit(asp, w, h)
+        if a.style == "normal" and iw * ih < MIN_IMAGE:      # 小さすぎて読めない
+            return 9
+        if how == "snug":
+            return 0
+        if how == "split":                      # 残りは別の広告で埋まる。小さくなりすぎる枠は避ける
+            return .2 + .4 * (1 - iw * ih / (w * h)) if a.style == "normal" else abs(math.log(asp * h / w))
+        return 2 + abs(math.log(asp * h / w))
 
     def pick(self, w, h, style="normal", strip=True):
         if strip:
@@ -545,10 +575,11 @@ class AdPool:
             if q:
                 return min(q, key=lambda a: self._miss(a, w, h))
         best = None
+        limit = 1 if style == "normal" else .5
         for tier, q in ((0, self.fill), (6, self.sam if self.sample and style == "normal" else [])):
             for n, a in enumerate(q):
                 m = self._miss(a, w, h)
-                if not self._ok(a, style) or m > .5:
+                if not self._ok(a, style) or m > limit:
                     continue
                 c = tier + self.uses.get(id(a), 0) * 3 + m * 4 + n * .05 + (30 if id(a) in self.onpage else 0)
                 if best is None or c < best[0]:
@@ -569,8 +600,22 @@ class AdPool:
             k.pattern(x, y, w, h, "seigaiha", .72, 3.4)
             k.rect(x, y, w, h, .2)
             return
-        text_ad(k, a, self.base, x, y, w, h, self.i, self.color)
-        self.note(a, w, h)
+        if not a.image:
+            text_ad(k, a, x, y, w, h, self.i)
+            self.note(a, w, h)
+            return
+        iw, ih, how = image_fit(a.aspect(self.base), w, h)
+        if how != "split":
+            image_ad(k, a, self.base, x, y, w, h, self.color)
+            self.note(a, w, h)
+            return
+        # 画像は比率のまま右上に寄せ、残った左か下に別の広告を組む
+        image_ad(k, a, self.base, x + w - iw, y, iw, ih, self.color)
+        self.note(a, iw, ih)
+        if w - iw > h - ih:
+            self.put(k, x, y, w - iw - AD_GAP, h, strip)
+        else:
+            self.put(k, x, y + ih + AD_GAP, w, h - ih - AD_GAP, strip)
 
     def full(self, k, x, y, w, h):
         a = self.pick(w, h, "full") or (FULL if self.sample else None)
@@ -581,7 +626,7 @@ class AdPool:
             k.pattern(x, y, w, h, "seigaiha", .72, 7)
 
     def strip(self, k, x, y, w, h, front, rows):
-        gap = 1.2
+        gap = AD_GAP
         waiting = [a for a in self.must if id(a) not in self.uses and self._ok(a, "normal")]
         if front and not waiting:                              # 三八つ(書籍広告の8分割)
             books = [a for a in [*self.must, *self.fill] if self._ok(a, "book") and not a.image]
@@ -592,7 +637,7 @@ class AdPool:
                     book_ad(k, a, x + w - (i + 1) * u, y, u, h, i)
                     self.note(a, u, h)
                 return
-        tiers = max(1, round(rows / 2.6))
+        tiers = max(1, round(h / 72))                           # 1つの枠が縦に間延びしない高さに分ける
         th = (h - gap * (tiers - 1)) / tiers
         for t in range(tiers):
             split = [[1], [.5, .5], [.62, .38]][(t + (0 if front else 1)) % 3]

@@ -5,6 +5,7 @@ import json
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from . import guide
 from .model import PRESETS, Config, Edition, load_config, load_edition
 from .sections import table as section_table
 
@@ -15,44 +16,35 @@ TEMPLATE = """---
 ---
 # [トップ] ここに主見出し
 ## ここに脇見出し
-本文をここに書きます。
+前文。いつ、どこで、誰が、何をしたかを書きます。トップは550〜750字が目安です。
 
-改行で段落が分かれます。
+改行で段落が分かれます。詳しい中身、背景、関係者の声、これからの予定と続けます。
 
 # [準トップ] 二番目の記事
 ## 脇見出し
-本文。
+本文(280〜420字)。
+
+# [記事] 三番目の記事
+## 脇見出し
+本文(200〜300字)。
 
 # [短信] 短い記事
-本文。
+本文(60〜120字)。
 
 # [コラム] 題名
-本文。
+本文(230〜300字)。
 """
 
 
 def spec(cfg: Config) -> dict:
     """原稿を書く側が知りたいこと(目安の本数と字数、書式)。"""
-    cells = (cfg.rows - 2) * cfg.lines * cfg.chars
-    s = cells / 4284            # A3を1とした広さ
-    n = lambda v: round(v * s / 10) * 10
     return {
-        "front_page_guide": [
-            {"role": "トップ", "priority": 1, "count": 1, "body_chars": [n(650), n(900)], "photo": "推奨"},
-            {"role": "準トップ", "priority": 2, "count": 1, "body_chars": [n(400), n(600)]},
-            {"role": "記事", "priority": 3, "count": "1〜2", "body_chars": [250, 450]},
-            {"role": "短信", "priority": 4, "count": "1〜3", "body_chars": [80, 160]},
-            {"role": "コラム", "kind": "column", "count": 1, "body_chars": [380, 520]}],
-        "inner_page_guide": [
-            {"role": "トップか準トップ", "priority": "1か2", "count": 1, "body_chars": [n(500), n(700)], "photo": "推奨"},
-            {"role": "記事", "priority": 3, "count": "3〜4", "body_chars": [250, 450]},
-            {"role": "囲みか小さな記事", "priority": 3, "count": "1〜2", "body_chars": [120, 200]},
-            {"role": "短信", "priority": 4, "count": "2〜3", "body_chars": [50, 100]}],
-        "inner_page_total_chars": n(2300),
-        "headline_chars": [8, 13], "subhead_chars": [8, 16],
+        **guide.lengths(cfg),
+        "headline_chars": [8, 12], "subhead_chars": [8, 16],
         "notes": ["入りきらない記事は自動で次の面へ回る。本文が無断で削られることはない",
                   "本文は常体。重要なことから書き、100字前後で改行して段落を分ける",
-                  "短い記事を多く並べるより、主な記事を長くするほうが新聞らしい。中面は1面あたり7〜10本",
+                  "短い記事を多く並べるより、主な記事を長くするほうが新聞らしい",
+                  "書く前に手引き(shinbun guide / get_guide)を読む。checkの ready が true になるまで直す",
                   "字数は目安。過不足は写真・見出し・詰め・広告で自動調整する"],
         "kinds": {"news": "ふつうの記事", "box": "囲み記事", "column": "1面下のコラム", "editorial": "社説(オピニオン面)"},
         "sections": {n: x.about for n, x in section_table(cfg.sections).items()},
@@ -93,6 +85,7 @@ def main(argv=None):
     b.add_argument("--png", type=int, nargs="?", const=100, metavar="DPI", help="確認用の画像も出す")
     common(sub.add_parser("spec", help="必要な本数・字数・書式を表示する"))
     common(sub.add_parser("sections", help="面の型(プリセット)を一覧する"))
+    sub.add_parser("guide", help="紙面づくりの手引き(分量、記事と見出しの書き方、点検)を読む")
     n = sub.add_parser("new", help="原稿のひな形を作る")
     n.add_argument("path")
     sub.add_parser("fonts", help="足りない書体(Noto CJK)を取得する")
@@ -106,12 +99,15 @@ def main(argv=None):
             got = fetch()
             print(f"{len(got)}個の書体を取得しました" if got else "書体はそろっています")
             return 0
+        if a.cmd == "guide":
+            print(guide.text())
+            return 0
         if a.cmd == "new":
             p = Path(a.path)
             if p.exists():
                 raise FileExistsError(f"すでにあります: {p}")
             p.write_text(TEMPLATE, encoding="utf-8")
-            print(f"{p} を作りました。書き終えたら: shinbun build {p}")
+            print(f"{p} を作りました。書き方は shinbun guide 、書き終えたら shinbun build {p}")
             return 0
         cfg = load_config(a.paper, a.config, a.set)
         if a.cmd == "sections":
@@ -143,6 +139,8 @@ def main(argv=None):
     for r in rep["articles"]:
         sq = f"(詰め{r['squeezed_lines']}行)" if r.get("squeezed_lines") else ""
         print(f"{r['page']}面 {r['row']}段目から{r['rows']}段 {r['lines']:>3}行{sq}  {r['headline']}")
+    for w in rep["advice"]:
+        print("手直し:", w)
     for w in rep["warnings"]:
         print("注意:", w)
     if out:

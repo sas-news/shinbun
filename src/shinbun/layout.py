@@ -8,6 +8,7 @@
 from __future__ import annotations
 import math
 import random
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from .model import Article, Config
@@ -43,6 +44,14 @@ class Place:
     photo: tuple | None = None   # (段, 段数, 行位置, 幅)
     cost: float = 0
 
+    @property
+    def stops(self) -> tuple:
+        """段ごとの本文の終わり。写真は文章の後ろ(左端)に付くので、その手前で折り返す。"""
+        if not self.photo:
+            return self.ends
+        a, r, l, _ = self.photo
+        return tuple(l if a <= self.a + d < a + r else e for d, e in enumerate(self.ends))
+
 
 @dataclass
 class Item:
@@ -58,6 +67,7 @@ class Item:
         return self.ends[n]
 
 
+_WORD = re.compile(r"[A-Za-z0-9.\-]")
 ONE_ROW = 16         # 本文がこの行数以下なら、ふつうの記事でも1段で組める
 
 
@@ -72,7 +82,8 @@ def split_headline(s: str, avail: float, target: float) -> list[str]:
     mid, best = len(s) // 2, None
     for i in range(2, len(s) - 1):
         soft = s[i - 1] in "をにはがでと、へも" or s[i] in "「『"
-        bad = s[i] in "ー」』、。っゃゅょ" or s[i - 1] in "「『" or s[i - 1].isdigit()
+        bad = (s[i] in "ー」』、。・っゃゅょ" or s[i - 1] in "「『・" or s[i - 1].isdigit()
+               or _WORD.match(s[i - 1]) and _WORD.match(s[i]))          # 英単語や型番の途中で割らない
         c = abs(i - mid) - (1.5 if soft else 0) - (2 if s[i - 1] == "、" else 0) + (99 if bad else 0)
         if best is None or c < best[0]:
             best = (c, i)
@@ -198,13 +209,19 @@ class Solver:
                     st = []
                     for d in rows:
                         x = p[a + d] if d >= hr else s + hd.w
-                        if ph and top <= d < top + ph[0]:
-                            x = s + hd.w + pw
                         st.append(x)
                     lims = [lim[a + d] for d in rows]
                     if max(st) + 3 > min(lims) and max(st) >= max(lims):
                         continue
-                    for ends, bl, sq in _levels(tuple(st), k - top, lims, n, save, True):
+                    area = pw * ph[0] if ph else 0
+                    for ends, bl, sq in _levels(tuple(st), k - top, lims, n + area, save, True):
+                        stops = ends
+                        if ph:                                 # 写真は本文の後ろ。見出しの隣から読み始められる
+                            r = ph[0]
+                            room = ends[0] - pw - st[0]
+                            if len(set(ends[:r])) > 1 or room < 0 or 0 < room < 4 or r == k - top and not room:
+                                continue
+                            stops = (ends[0] - pw,) * r + ends[r:]
                         full = ((s + hd.banner,) if top else ()) + ends
                         if top and (s + hd.banner > lim[a] or abs(ends[0] - full[0]) not in (0, *range(4, 99))):
                             continue
@@ -218,8 +235,11 @@ class Solver:
                             continue
                         # 前の記事の文章と直接隣り合う段は、境目が分かりにくいので減らす
                         cost = bl * 1.0 + sq * 0.3 + 1.5 * sum(p[a + d] > self.p0[a + d] for d in range(hr, k))
-                        for x, e in zip(st, ends):
+                        for x, e in zip(st, stops):
                             w = e - x
+                            if not w:
+                                cost += 2                      # 写真の段に文章がなく、下の段から始まる
+                                continue
                             cost += 0.35 * max(0, w - 22) + (1.2 if w < 5 else 0)
                         cost += 0.15 * abs(ends[0] - ends[-1])
                         if ph:
@@ -233,11 +253,11 @@ class Solver:
                             cost += (0 if hd.banner else 5) + (3 if hd.rows == 3 and not hd.banner else 0)
                         used = n - sq
                         c, pe = 0, it.par_ends(used)
-                        for x, e in zip(st[:-1], ends[:-1]):
+                        for x, e in zip(st[:-1], stops[:-1]):
                             c += e - x
                             cost += 1.5 if c in pe else 0
                         out.append(Place(i, "news", a, k, s, hd, ((s,) if top else ()) + tuple(st), full, used,
-                                         (a + top, ph[0], s + hd.w, pw) if ph else None, cost))
+                                         (a + top, ph[0], stops[0], pw) if ph else None, cost))
         return self._best(out)
 
     def _best(self, out):
@@ -271,9 +291,9 @@ class Solver:
                     e = s + hw + tw + 1
                     if any(e > lm[a + d] or 0 < lm[a + d] - e < 6 for d in range(k)):
                         continue
-                    st = tuple(s + hw + (ph[1] if ph and d < ph[0] else 0) for d in range(k))
+                    st = (s + hw,) * k
                     out.append(Place(i, "box", a, k, s, Head(k, hw, 0, tuple(cols)), st, (e,) * k, n - sq,
-                                     (a, ph[0], s + hw, ph[1]) if ph else None,
+                                     (a, ph[0], e - 1 - ph[1], ph[1]) if ph else None,
                                      bl + sq * .3 + 1.0 * abs(k - 3) + .2 * max(0, tw - 24)))
         return self._best(out)
 
@@ -292,7 +312,9 @@ class Solver:
                 continue
             ot = o.a
             ob = o.a + (1 if o.head.banner else 0) + o.head.rows
-            ox1 = o.s + (o.photo[3] if o.photo else 0) + max(o.head.w, o.head.banner)
+            ox1 = o.s + max(o.head.w, o.head.banner)
+            if o.photo and o.photo[2] == o.s + o.head.w:
+                ox1 = max(ox1, o.photo[2] + o.photo[3])
             if min(x1, ox1) - max(x0, o.s) > 1 and (ob == q.a or bot == ot):
                 c += 9                                        # 煙突
             if min(bot, ob) > max(q.a, ot) and 0 <= x0 - ox1 < 4:

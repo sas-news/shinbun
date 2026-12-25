@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from PIL import Image, ImageOps
-from . import furniture as fu
+from . import furniture as fu, guide
 from .ink import Font, Ink, find_font
 from .layout import Item, Place, Solver
 from .model import Article, Config, Edition, PageSpec, Table, load_ads
@@ -386,7 +386,7 @@ class Painter:
         self.heads(q, art, style, y, q.head.rows * c.row_pitch - 5)
         if q.photo:
             self.photo(q.photo, art)
-        self.text(it.body.at(q.n), q.starts[top:], q.ends[top:], q.a + top)
+        self.text(it.body.at(q.n), q.starts[top:], q.stops[top:], q.a + top)
 
     def frame(self, x0, y, x1, h):
         """二重枠。中身を描き終えてから呼び、線が隠れないようにする。"""
@@ -411,13 +411,11 @@ class Painter:
         if q.photo:
             a, r, l, w = q.photo
             self.photo((a, r, l + .5, w), it.art, ins)
-        self.text(it.body.at(q.n), q.starts, tuple(e - 1 for e in q.ends), q.a, .5, ins)
+        self.text(it.body.at(q.n), q.starts, tuple(min(t, e - 1) for t, e in zip(q.stops, q.ends)), q.a, .5, ins)
         for d in range(1, q.k):
-            l1 = min(q.starts[d], q.starts[d - 1])
-            if q.photo and d < q.photo[1]:
-                l1 = q.photo[2] + q.photo[3]
             yy = ins[0] + d * ins[1]
-            k.line(x0 + 2.4, yy, self.X(l1 + .5), yy, .08)
+            left = self.X(q.photo[2] + .5) + 1 if q.photo and d < q.photo[1] else x0 + 2.4
+            k.line(left, yy, self.X(q.starts[d] + .5), yy, .08)
         self.frame(x0, y, x1, h)
 
     def side(self, f, pages):
@@ -579,12 +577,8 @@ def build(ed: Edition, cfg: Config, base: Path, out: Path | None, seed: int = 0)
     ed = ed.model_copy(deep=True)
     pages = plan(ed, cfg, base, seed)
     rep = {"pages": len(pages), "sections": [p.name for p in pages], "articles": [], "warnings": []}
+    rep["ready"], rep["advice"] = guide.review(pages, cfg)
     for pg in pages:
-        c = pg.cfg
-        fillers = sum((q.ends[0] - q.s) * q.k for q in pg.places if q.kind == "fill")
-        spare = max(0, c.rows - pg.rows - 2) * c.lines * c.chars + fillers * c.chars
-        if spare > 400:
-            rep["warnings"].append(f"{pg.no}面({pg.name}): 記事が足りず広告が多めです。約{round(spare, -2)}字ほど足せます")
         for q in pg.places:
             if q.art >= 0:
                 it = pg.items[q.art]

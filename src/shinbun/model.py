@@ -6,6 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 from typing import Literal
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 
@@ -20,7 +21,7 @@ class Photo(_M):
 
 class Article(_M):
     id: str = ""
-    headline: str = Field(description="主見出し。8〜13字が目安。全角空白で2行に分かれる")
+    headline: str = Field(description="主見出し。8〜12字が目安(全角空白で2行に分けるなら16字まで)")
     subheads: list[str] = Field(default=[], description="脇見出し。各8〜16字、2本まで")
     body: str = Field(description="本文。改行で段落。常体で、重要なことから書く")
     priority: int = Field(default=3, ge=1, le=4, description="1=トップ 2=準トップ 3=普通 4=短信")
@@ -53,6 +54,12 @@ class Ad(_M):
     @property
     def label(self):
         return self.title or Path(self.image or "").stem
+
+    def aspect(self, base: Path) -> float:
+        """画像の横÷縦。向きの情報も反映する。"""
+        with Image.open(base / self.image) as im:
+            w, h = ImageOps.exif_transpose(im).size
+        return w / h
 
 
 class Table(_M):

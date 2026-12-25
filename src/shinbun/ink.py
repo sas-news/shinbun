@@ -194,7 +194,7 @@ class Ink:
         pitch = box / n
         w = min(wmax, (cap or pitch) * stretch)
         h = min((cap or pitch) * 0.985, w * 1.3)
-        pitch = min(pitch, h * 1.45)
+        pitch = min(pitch, h * (1.05 if any(u.kind == "rot" for u in us) else 1.45))    # 英単語の前後だけ空くのを防ぐ
         self.vtext(font, us, x, y, w, h, pitch)
         return w
 
@@ -296,12 +296,15 @@ class Ink:
             c.stroke()
         c.restore()
 
-    def image(self, path: Path, x, y, w, h, color=False, contain=False, border=True):
+    def image(self, path: Path, x, y, w, h, color=False, contain=False, border=True, stretch=False):
         im = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
         bg = Image.new("RGBA", im.size, "white")
         im = Image.alpha_composite(bg, im).convert("RGB")
         px = (max(1, round(w / 25.4 * 300)), max(1, round(h / 25.4 * 300)))
-        im = ImageOps.pad(im, px, color="white") if contain else ImageOps.fit(im, px, centering=(.5, .4))
+        if stretch:                                  # 呼び出し側で比率を合わせてある
+            im = im.resize(px, Image.LANCZOS)
+        else:
+            im = ImageOps.pad(im, px, color="white") if contain else ImageOps.fit(im, px, centering=(.5, .4))
         if not color:
             im = ImageOps.autocontrast(im.convert("L"), cutoff=0.5)
         buf = io.BytesIO()
