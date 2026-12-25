@@ -2,8 +2,6 @@
 from __future__ import annotations
 import argparse
 import json
-import shutil
-import subprocess
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -58,13 +56,16 @@ def spec(cfg: Config) -> dict:
 
 
 def to_png(pdf: Path, dpi: int) -> list[str]:
-    if not shutil.which("pdftoppm"):
-        raise RuntimeError("PNGの書き出しには poppler の pdftoppm が必要です")
-    stem = pdf.with_suffix("")
-    for old in pdf.parent.glob(f"{stem.name}-[0-9]*.png"):
+    import pypdfium2
+    for old in pdf.parent.glob(f"{pdf.stem}-[0-9]*.png"):
         old.unlink()
-    subprocess.run(["pdftoppm", "-r", str(dpi), "-png", str(pdf), str(stem)], check=True)
-    return sorted(str(p) for p in pdf.parent.glob(f"{stem.name}-[0-9]*.png"))
+    out = []
+    with pypdfium2.PdfDocument(pdf) as doc:
+        for i in range(len(doc)):
+            p = pdf.with_name(f"{pdf.stem}-{i + 1:0{len(str(len(doc)))}}.png")
+            doc[i].render(scale=dpi / 72).to_pil().save(p)
+            out.append(str(p))
+    return out
 
 
 def main(argv=None):
@@ -88,13 +89,22 @@ def main(argv=None):
     common(sub.add_parser("sections", help="面の型(プリセット)を一覧する"))
     n = sub.add_parser("new", help="原稿のひな形を作る")
     n.add_argument("path")
+    sub.add_parser("fonts", help="足りない書体(Noto CJK)を取得する")
+    for f in (sys.stdout, sys.stderr):                # Windowsでも日本語をそのまま出す
+        if hasattr(f, "reconfigure"):
+            f.reconfigure(encoding="utf-8")
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "fonts":
+            from .fonts import fetch
+            got = fetch()
+            print(f"{len(got)}個の書体を取得しました" if got else "書体はそろっています")
+            return 0
         if a.cmd == "new":
             p = Path(a.path)
             if p.exists():
                 raise FileExistsError(f"すでにあります: {p}")
-            p.write_text(TEMPLATE)
+            p.write_text(TEMPLATE, encoding="utf-8")
             print(f"{p} を作りました。書き終えたら: shinbun build {p}")
             return 0
         cfg = load_config(a.paper, a.config, a.set)
@@ -116,7 +126,7 @@ def main(argv=None):
         if out and a.png:
             rep["png"] = to_png(out, a.png)
     except Exception as e:                      # 入口なので、利用者向けの短い説明に変えて返す
-        if a.cmd != "new" and a.json:
+        if getattr(a, "json", False):
             print(json.dumps({"error": str(e)}, ensure_ascii=False))
         else:
             print(f"エラー: {e}", file=sys.stderr)

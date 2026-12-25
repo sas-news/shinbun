@@ -2,6 +2,8 @@
 from __future__ import annotations
 import ctypes as C
 import io
+import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 import cairo
@@ -10,17 +12,46 @@ from PIL import Image, ImageOps
 from .text import HALF_START, Unit, units
 
 MM = 72 / 25.4
-_ft = C.CDLL("libfreetype.so.6")
-_co = C.CDLL("libcairo.so.2")
-_co.cairo_ft_font_face_create_for_ft_face.restype = C.c_void_p
-_co.cairo_ft_font_face_create_for_ft_face.argtypes = [C.c_void_p, C.c_int]
-_co.cairo_set_font_face.argtypes = [C.c_void_p, C.c_void_p]
-_co.cairo_create.restype = C.c_void_p
+
+
+def _open_libs():
+    """cairoとfreetypeを直接呼べれば (freetype, cairo) を返す。呼べない環境では None。
+
+    書体をPDFに埋め込むにはこの2つが要る。Windowsのpycairoは外から呼べないので、字を輪郭で描く。
+    """
+    if os.environ.get("SHINBUN_OUTLINE") or sys.platform == "win32":
+        return None
+    if sys.platform == "darwin":
+        names = [[f"{d}{n}" for d in ("/opt/homebrew/lib/", "/usr/local/lib/", "")]
+                 for n in ("libfreetype.6.dylib", "libcairo.2.dylib")]
+    else:
+        names = [["libfreetype.so.6"], ["libcairo.so.2"]]
+    libs = []
+    for cand in names:
+        for n in cand:
+            try:
+                libs.append(C.CDLL(n))
+                break
+            except OSError:
+                continue
+        else:
+            return None
+    ft, co = libs
+    co.cairo_ft_font_face_create_for_ft_face.restype = C.c_void_p
+    co.cairo_ft_font_face_create_for_ft_face.argtypes = [C.c_void_p, C.c_int]
+    co.cairo_set_font_face.argtypes = [C.c_void_p, C.c_void_p]
+    return ft, co
+
+
+_libs = _open_libs()
 _lib = C.c_void_p()
-_ft.FT_Init_FreeType(C.byref(_lib))
-
-
-FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
+if _libs:
+    _libs[0].FT_Init_FreeType(C.byref(_lib))
+FONT_HOME = Path(os.environ.get("SHINBUN_FONTS") or Path.home() / ".shinbun" / "fonts")      # shinbun fonts の保存先
+FONT_DIRS = (str(FONT_HOME),) + {
+    "win32": (os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Windows\Fonts"), os.path.expandvars(r"%WINDIR%\Fonts")),
+    "darwin": ("~/Library/Fonts", "/Library/Fonts"),
+}.get(sys.platform, ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts"))
 
 
 @lru_cache(maxsize=None)
@@ -38,6 +69,7 @@ class _PycairoContext(C.Structure):
 
 def _load_face(path: str, index: int):
     """書体名でなくファイルから直接読む(名前指定だと太さが変わることがある)。"""
+    _ft, _co = _libs
     face = C.c_void_p()
     if _ft.FT_New_Face(_lib, path.encode(), C.c_long(index), C.byref(face)):
         raise RuntimeError(f"書体を読めません: {path}")
@@ -51,7 +83,19 @@ class Font:
     def __init__(self, path: str, index: int = 0):
         f = hb.Face(hb.Blob.from_file_path(path), index)
         self.hb, self.upem = hb.Font(f), f.upem
-        self.face = _load_face(path, index)
+        self.face = _load_face(path, index) if _libs else None
+
+    @lru_cache(maxsize=None)
+    def outline(self, g: int):
+        """字の輪郭。1字=1、上が正の座標。"""
+        out, u = [], self.upem
+        f = hb.DrawFuncs()
+        f.set_move_to_func(lambda x, y, d: out.append(("m", x / u, y / u)))
+        f.set_line_to_func(lambda x, y, d: out.append(("l", x / u, y / u)))
+        f.set_cubic_to_func(lambda a, b, c, d, x, y, _: out.append(("c", a / u, b / u, c / u, d / u, x / u, y / u)))
+        f.set_close_path_func(lambda d: out.append(("z",)))
+        self.hb.draw_glyph(g, f, None)
+        return out
 
     @lru_cache(maxsize=None)
     def v(self, ch: str):
@@ -89,9 +133,25 @@ class Ink:
         self.c.set_source_rgb(g, g, g)
 
     # --- 文字 ---
-    def _set(self, font, w, h):
-        self.c.set_font_face(self.f[font].face)
-        self.c.set_font_matrix(cairo.Matrix(xx=w, yy=h))
+    def glyphs(self, font, w, h, gs, path=False):
+        """gsは (字の番号, x, y) の列。wとhは字の横と縦の大きさ。path=Trueなら輪郭を作るだけで塗らない。"""
+        f, c = self.f[font], self.c
+        if path or not f.face:
+            c.new_path()
+        if f.face:
+            c.set_font_face(f.face)
+            c.set_font_matrix(cairo.Matrix(xx=w, yy=h))
+            (c.glyph_path if path else c.show_glyphs)([cairo.Glyph(*g) for g in gs])
+            return
+        for g, x, y in gs:
+            c.save()
+            c.translate(x, y)
+            c.scale(w, -h)
+            for op, *a in f.outline(g):
+                {"m": c.move_to, "l": c.line_to, "c": c.curve_to, "z": c.close_path}[op](*a)
+            c.restore()
+        if not path:
+            c.fill()
 
     def unit(self, font, u: Unit, x, y, w, h, adv):
         """xは字の中心、yは上端。advは詰めた後の送り(全角=1)。"""
@@ -105,21 +165,18 @@ class Ink:
                 gh = h * adv                     # 仮名・漢字は平たく変形
             if u.text in HALF_START and adv < 1:
                 y -= h * (1 - adv)               # 起こし括弧は前の空きを詰める
-            self._set(font, w, gh)
-            self.c.show_glyphs([cairo.Glyph(g, x + dx * w, y + dy * gh)])
+            self.glyphs(font, w, gh, [(g, x + dx * w, y + dy * gh)])
         elif u.kind == "tcy":
             gs, tw = f.run(u.text)
             sx = min(w * 1.0, w * 0.98 / tw)
-            self._set(font, sx, h)
-            self.c.show_glyphs([cairo.Glyph(g, x - tw * sx / 2 + gx * sx, y + h * 0.87) for g, gx in gs])
+            self.glyphs(font, sx, h, [(g, x - tw * sx / 2 + gx * sx, y + h * 0.87) for g, gx in gs])
         else:
             gs, tw = f.run(u.text)
             size = min(w, u.adv * h / tw)
             self.c.save()
             self.c.translate(x - size * 0.36, y + (u.adv * h - tw * size) / 2)
             self.c.rotate(1.5707963)
-            self._set(font, size, size)
-            self.c.show_glyphs([cairo.Glyph(g, gx * size, 0) for g, gx in gs])
+            self.glyphs(font, size, size, [(g, gx * size, 0) for g, gx in gs])
             self.c.restore()
 
     def vtext(self, font, s, x, y, w, h, pitch=None, digits="western"):
@@ -151,8 +208,7 @@ class Ink:
             w = min(width / tw, size * 1.6)
             align = "l" if tw * w >= width * 0.99 else "c"
         x0 = x - {"l": 0, "c": tw * w / 2, "r": tw * w}[align] + (width / 2 if align == "c" and width else 0)
-        self._set(font, w, size)
-        self.c.show_glyphs([cairo.Glyph(g, x0 + gx * w, y + size * 0.88) for g, gx in gs])
+        self.glyphs(font, w, size, [(g, x0 + gx * w, y + size * 0.88) for g, gx in gs])
         return tw * w
 
     # --- 図形 ---

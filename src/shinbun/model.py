@@ -142,7 +142,7 @@ PRESETS = {
 def load_config(preset: str = "a3", file: str | None = None, sets: list[str] | None = None) -> Config:
     d = dict(PRESETS[preset])
     if file:
-        d |= tomllib.loads(Path(file).read_text())
+        d |= tomllib.loads(Path(file).read_text("utf-8-sig"))
     for s in sets or []:
         k, _, v = s.partition("=")
         d[k.strip()] = v.strip()
@@ -155,7 +155,7 @@ def load_ads(folder: Path) -> list[Ad]:
     if not folder.is_dir():
         return out
     for p in sorted(folder.glob("*.toml")):
-        d = tomllib.loads(p.read_text())
+        d = tomllib.loads(p.read_text("utf-8-sig"))
         for x in d.get("ads", [d] if "ads" not in d else []):
             try:
                 ad = Ad(**x)
@@ -254,7 +254,7 @@ def parse_markdown(s: str) -> dict:
 
 def load_edition(path: str) -> tuple[Edition, Path]:
     p = Path(path)
-    s = p.read_text()
+    s = p.read_text("utf-8-sig")
     d = parse_markdown(s) if p.suffix in (".md", ".txt") else json.loads(s)
     return make_edition(d), p.resolve().parent
 

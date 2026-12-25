@@ -61,10 +61,7 @@ def masthead(k: Ink, ed: Edition, x, y, w, h):
     for pas in (0, 1):
         for i, u in enumerate(us):
             g, dx, dy = f.v(u.text)
-            k._set("mincho_h", cw, ch)
-            import cairo
-            c.new_path()
-            c.glyph_path([cairo.Glyph(g, x + w / 2 + dx * cw, y + 4.5 + i * pitch + (pitch - ch) / 2 + dy * ch)])
+            k.glyphs("mincho_h", cw, ch, [(g, x + w / 2 + dx * cw, y + 4.5 + i * pitch + (pitch - ch) / 2 + dy * ch)], path=True)
             if pas == 0:
                 c.set_source_rgb(1, 1, 1)
                 c.set_line_width(1.8)
@@ -282,26 +279,37 @@ def _tv_line(k, font, line, x, y, size, sx):
             k.htext(font, ch, x + dx * size * sx, y, size, "l", None, sx)
 
 
+TV_SIZES = (3.2, 3.0, 2.8, 2.6)          # 番組表の字の大きさ。最後の値より小さくはしない
+TV_WIDTHS = (1, .9, .8, .72)             # 長体の度合い
+
+
+def _tv_set(k, title, detail, w, size, sx):
+    """番組1つを折り返し、(番組名の行, 説明の行, 要る高さ) を返す。"""
+    ew = (w - 1.8) / (size * sx) - .15
+    a = _tv_wrap(k, "gothic_b", title, ew, 1.45)
+    b = _tv_wrap(k, "mincho", detail, ew / .93, 0) if detail else []
+    return a, b, len(a) * size * 1.06 + len(b) * size * .93 * 1.06 + .5
+
+
 def _tv_cell(k, p, minute, x, y, w, h):
-    """番組1つ。枠に全部入るまで、字を小さく、細く(長体に)していく。説明まで入りきれば True。"""
-    title, detail = _tv_tokens(p.title), _tv_tokens(p.detail)
+    """番組1つ。入りきらないときは説明を後ろの項目から省く。全部入れば True。"""
+    title, parts = _tv_tokens(p.title), p.detail.split("▽") if p.detail else []
     fits = None
-    for size in (3.7, 3.4, 3.1, 2.8, 2.6, 2.4, 2.2, 2.0):
-        for sx in (1, .88, .76, .66):
-            ew = (w - 1.8) / (size * sx) - .15
-            a = _tv_wrap(k, "gothic_b", title, ew, 1.45)
-            b = _tv_wrap(k, "mincho", detail, ew / .93, 0) if detail else []
-            need = len(a) * size * 1.06 + len(b) * size * .93 * 1.06 + .5
-            if need <= h:
-                fits = (size, sx, a, b)
+    for n in range(len(parts), -1, -1):
+        detail = _tv_tokens("▽".join(parts[:n]))
+        for size in TV_SIZES if n == len(parts) else TV_SIZES[-1:]:
+            for sx in TV_WIDTHS:
+                a, b, need = _tv_set(k, title, detail, w, size, sx)
+                if need <= h:
+                    fits = (size, sx, a, b)
+                    break
+            if fits:
                 break
         if fits:
             break
-    ok = bool(fits)
-    if not ok:
-        # 説明は省き、番組名だけを読める大きさで残す(省いたことは呼び出し元が知らせる)
-        a = _tv_wrap(k, "gothic_b", title, 999, 1.45)
-        size = max(1.4, min(3.1, h * .8))
+    if not fits:                                    # 番組名だけでも2行になる短い枠。1行に縮める
+        n, a = 0, _tv_wrap(k, "gothic_b", title, 999, 1.45)
+        size = max(1.8, min(TV_SIZES[-1], h * .86))
         fits = (size, min(1, (w - 1.8) / ((a[0][-1][2] + 1.2) * size)), a, [])
     size, sx, a, b = fits
     k.htext("gothic", f"{minute:02d}", x + .5, y + .35, size * .92, "l", None, sx)
@@ -310,7 +318,7 @@ def _tv_cell(k, p, minute, x, y, w, h):
         for ln in ls:
             _tv_line(k, font, ln, x + .7, yy, size * z, sx)
             yy += size * z * 1.06
-    return ok
+    return n == len(parts)
 
 
 def tv_page(k: Ink, channels, x, y, w, h) -> list[str]:
@@ -322,29 +330,30 @@ def tv_page(k: Ink, channels, x, y, w, h) -> list[str]:
     t0 = min(mins(ps[0].time) for _, ps in chans) // 60 * 60
     t1 = max(mins(ps[-1].time) for _, ps in chans) // 60 * 60 + 60
     hours = (t1 - t0) // 60
-    # 1分あたりの字数が多い時間帯を広げる
-    dens = [0.0] * hours
-    for _, ps in chans:
-        per = [0.0] * hours
-        for p, q in zip(ps, [*ps[1:], None]):
-            a, b = mins(p.time), mins(q.time) if q else t1
-            d = (len(p.title) * 1.15 + len(p.detail) + 5) / max(5, b - a)
-            for i in range(hours):
-                m0 = t0 + i * 60
-                per[i] += d * max(0, min(b, m0 + 60) - max(a, m0))
-        dens = [max(u, v) for u, v in zip(dens, per)]
-    avg = sum(dens) / hours
-    wt = [min(1.9, max(.62, (v / avg) ** .8)) for v in dens]
     tw, top = 5.6, 8
-    acc = [0.0]
-    for v in wt:
-        acc.append(acc[-1] + v)
-    unit = (h - top) / acc[-1]
-
-    def Y(m):
-        i = min(hours - 1, (m - t0) // 60)
-        return y + top + (acc[i] + wt[i] * ((m - t0) / 60 - i)) * unit
     cw = (w - 2 * tw) / len(chans)
+    # 番組の始まりで縦を区切り、字の入りきらない番組の区間へ、余った高さを少しずつ回す
+    marks = sorted({t0 + 60 * i for i in range(hours + 1)} | {mins(p.time) for _, ps in chans for p in ps})
+    at = {m: i for i, m in enumerate(marks)}
+    cells = []
+    for _, ps in chans:
+        for p, q in zip(ps, [*ps[1:], None]):
+            need = _tv_set(k, _tv_tokens(p.title), _tv_tokens(p.detail), cw, TV_SIZES[-1], TV_WIDTHS[0])[2]
+            cells.append((at[mins(p.time)], at[mins(q.time) if q else t1], min(need + .15, (h - top) * .12)))      # 1本だけ長くても、ほかを押しつぶさない
+    seg = [(b - a) * (h - top) / (t1 - t0) for a, b in zip(marks, marks[1:])]
+    for _ in range(80):
+        grow = [1.0] * len(seg)
+        for a, b, need in cells:
+            r = min(1.3, need / max(.1, sum(seg[a:b])))
+            for i in range(a, b):
+                grow[i] = max(grow[i], r)
+        seg = [v * g for v, g in zip(seg, grow)]
+        z = (h - top) / sum(seg)
+        seg = [v * z for v in seg]
+    acc = [y + top]
+    for v in seg:
+        acc.append(acc[-1] + v)
+    Y = lambda m: acc[at[m]]
     for i in range(hours):
         m, hr = t0 + i * 60, t0 // 60 + i
         for xx in (x, x + w - tw):
@@ -397,7 +406,7 @@ def text_ad(k: Ink, ad: Ad, base: Path, x, y, w, h, i, color=False):
     if st == 0:                                                 # 二重枠。中身は内側の枠より内に置く
         k.rect(x + 1, y + 1, w - 2, h - 2, .1)
         x, y, w, h = x + 1.7, y + 1.7, w - 3.4, h - 3.4
-    if w < h * .75:                                             # 縦長
+    if w < h * .75 or w < min(48, h * 1.3):                     # 縦長か、横組みでは字が小さくなる枠
         tw = w * .36
         if st == 1:
             k.rect(x + w - tw - 2, y, tw + 2, h, 0, 0)

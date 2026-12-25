@@ -8,7 +8,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "SAS NEWS" }]
 keywords = ["newspaper", "typesetting", "japanese", "vertical-writing", "pdf", "mcp"]
-dependencies = ["uharfbuzz", "pycairo", "pydantic>=2", "pillow", "mcp>=2"]
+dependencies = ["uharfbuzz", "pycairo", "pydantic>=2", "pillow", "pypdfium2", "mcp>=2"]
 [project.scripts]
 shinbun = "shinbun.cli:main"
 shinbun-mcp = "shinbun.mcp_server:main"

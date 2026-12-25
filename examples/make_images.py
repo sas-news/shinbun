@@ -79,26 +79,33 @@ def harbor():
     noise(im.filter(ImageFilter.GaussianBlur(1))).save(D / "harbor.png")
 
 
-def chart():
+def chart(name, title, unit, v, first, top, tail="(年度)"):
+    """棒グラフ。topは縦軸の上端。最後の棒だけ黒くする。"""
     w, h = 1200, 900
     im = Image.new("L", (w, h), 255)
     d = ImageDraw.Draw(im)
     f = lambda s: ImageFont.truetype(find_font("NotoSansCJK-Bold.ttc"), s)
     d.rectangle((0, 0, w, 110), fill=0)
-    d.text((w / 2, 55), "青浜市の路線バス利用者数", font=f(62), fill=255, anchor="mm")
-    v = [182, 171, 158, 112, 121, 134, 149, 163]
-    for g in (0, 50, 100, 150, 200):
-        y = 800 - g * 3
+    d.text((w / 2, 55), title, font=f(62), fill=255, anchor="mm")
+    for i in range(5):
+        y = 800 - i * 150
         d.line((110, y, 1170, y), fill=170, width=2)
-        d.text((98, y), str(g), font=f(36), fill=0, anchor="rm")
-    d.text((110, 150), "(万人)", font=f(34), fill=0, anchor="lm")
+        d.text((98, y), f"{top * i / 4:g}", font=f(36), fill=0, anchor="rm")
+    d.text((110, 150), unit, font=f(34), fill=0, anchor="lm")
     for i, a in enumerate(v):
-        x = 140 + i * 130
-        d.rectangle((x, 800 - a * 3, x + 84, 800), fill=0 if i == 7 else 135)
-        d.text((x + 42, 800 - a * 3 - 24), str(a), font=f(38), fill=0, anchor="mm")
-        d.text((x + 42, 838), f"{18 + i}", font=f(38), fill=0, anchor="mm")
-    d.text((1170, 880), "(年度)", font=f(30), fill=0, anchor="rm")
-    im.save(D / "bus.png")
+        x, y = 140 + i * 130, 800 - a * 600 / top
+        d.rectangle((x, y, x + 84, 800), fill=0 if i == len(v) - 1 else 135)
+        d.text((x + 42, y - 24), str(a), font=f(38), fill=0, anchor="mm")
+        d.text((x + 42, 838), f"{first + i}", font=f(38), fill=0, anchor="mm")
+    d.text((1170, 880), tail, font=f(30), fill=0, anchor="rm")
+    im.save(D / name)
+
+
+def charts():
+    chart("bus.png", "青浜市の路線バス利用者数", "(万人)", [182, 171, 158, 112, 121, 134, 149, 163], 18, 200)
+    chart("cargo.png", "青浜港の取扱貨物量", "(万トン)", [318, 327, 341, 296, 322, 351, 379, 412], 19, 480, "(年)")
+    chart("rail.png", "青浜線の1日平均利用者", "(人)", [5210, 4980, 4730, 3120, 3460, 3890, 2310, 2340], 18, 6000)
+    chart("visitors.png", "県議会の傍聴者数", "(人)", [1190, 1104, 986, 214, 402, 517, 580, 612], 18, 1200)
 
 
 def person(d, x, y, s, hair=0, mouth="smile", arm=0):
@@ -283,4 +290,4 @@ def playroom():
 
 
 if __name__ == "__main__":
-    library(), harbor(), chart(), comic(), basket(), mochi(), train(), playroom()
+    library(), harbor(), charts(), comic(), basket(), mochi(), train(), playroom()

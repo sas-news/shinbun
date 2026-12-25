@@ -1,6 +1,6 @@
 # shinbun
 
-記事を渡すと、日本の新聞の紙面に組んでPDFにするLinux用のツールです。
+記事を渡すと、日本の新聞の紙面に組んでPDFにするツールです。
 
 ![1面、スポーツ面、社会面の作例](docs/images/pages.png)
 
@@ -20,18 +20,24 @@
 
 ## 導入
 
-Linuxと [uv](https://docs.astral.sh/uv/) が必要です。先に、描画の部品とNoto CJKの書体を入れます。
+Linux、macOS、Windowsで動きます。先に [uv](https://docs.astral.sh/uv/) を入れてください。Windowsは、ほかに必要なものはありません。
 
 Debian / Ubuntu:
 
 ```bash
-sudo apt install build-essential pkg-config libcairo2-dev libfreetype6 poppler-utils fonts-noto-cjk fonts-noto-cjk-extra
+sudo apt install build-essential pkg-config libcairo2-dev libfreetype6
 ```
 
 Arch Linux:
 
 ```bash
-sudo pacman -S --needed base-devel cairo freetype2 poppler noto-fonts-cjk
+sudo pacman -S --needed base-devel cairo freetype2
+```
+
+macOS:
+
+```bash
+brew install cairo freetype pkgconf
 ```
 
 続いて、このリポジトリを取得します。
@@ -42,6 +48,12 @@ git clone https://github.com/sas-news/shinbun.git
 
 ```bash
 cd shinbun
+```
+
+書体(Noto CJK)がなければ取得します。配布元から約140MBを `~/.shinbun/fonts` に保存します。すでに入っている書体はそのまま使います。
+
+```bash
+uv run shinbun fonts
 ```
 
 ## 使ってみる
@@ -151,7 +163,8 @@ PDFは `~/shinbun` に保存されます。環境変数 `SHINBUN_OUT` で変え�
 - 本文は無断で削りません。入りきらない記事は次の面へ回します。番組表の説明や脇見出しを省いたときは、結果に警告が出ます。
 - 天気や日付などの事実は、渡された値をそのまま載せます。
 - 記事が少ない面は広告が多くなります。足りない字数の目安が結果に出ます。
-- PDFの文字を選んでコピーすると、順序が乱れることがあります。
+- Windowsでは字を輪郭で描くため、PDFの文字を検索やコピーできません。見た目は同じです。
+- LinuxとmacOSでも、PDFの文字を選んでコピーすると、順序が乱れることがあります。
 - 記事、写真、広告は、利用の権利があるものを使ってください。
 
 ## 開発
@@ -164,4 +177,4 @@ uv run pytest -n auto
 
 ## ライセンス
 
-[MIT](LICENSE)。見本の記事、人物、会社、広告はすべて架空です。書体は同梱していません。
+[MIT](LICENSE)。見本の記事、人物、会社、広告はすべて架空です。書体は同梱していません。`shinbun fonts` で取得するNoto CJKは、SIL Open Font Licenseで配布されています。

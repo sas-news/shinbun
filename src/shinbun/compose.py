@@ -45,8 +45,7 @@ def load_fonts(cfg: Config) -> dict[str, Font]:
     path = {k: find_font(v, cfg.font_dir) for k, v in names.items()}
     miss = sorted({names[k] for k, v in path.items() if not v})
     if miss:
-        raise FileNotFoundError(f"書体がありません: {', '.join(miss)}"
-                                "(Arch: noto-fonts-cjk、Debian/Ubuntu: fonts-noto-cjk と fonts-noto-cjk-extra)")
+        raise FileNotFoundError(f"書体がありません: {', '.join(miss)}。`shinbun fonts` で取得できます")
     return {k: Font(v) for k, v in path.items()}
 
 

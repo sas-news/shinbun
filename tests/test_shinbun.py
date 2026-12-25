@@ -138,7 +138,7 @@ def test_cli_json(tmp_path, capsys):
     rep = json.loads(capsys.readouterr().out)
     assert rep["pages"] == 2 and out.read_bytes()[:4] == b"%PDF"
     bad = tmp_path / "b.md"
-    bad.write_text("# 見出し\n![x](nai.png)\n本文。\n")
+    bad.write_text(encoding="utf-8", data="# 見出し\n![x](nai.png)\n本文。\n")
     assert cli.main(["check", str(bad), "--json"]) == 1
     assert "写真がありません" in json.loads(capsys.readouterr().out)["error"]
 
@@ -173,7 +173,7 @@ def test_ad_shelf(tmp_path):
     d = tmp_path / "ads"
     d.mkdir()
     Image.new("L", (300, 200), 128).save(d / "photo.png")
-    (d / "a.toml").write_text('[[ads]]\nuse = "must"\ntitle = "必ず"\ncompany = "甲"\n'
+    (d / "a.toml").write_text(encoding="utf-8", data='[[ads]]\nuse = "must"\ntitle = "必ず"\ncompany = "甲"\n'
                               '[[ads]]\ntitle = "文化だけ"\ncompany = "乙"\nsections = ["文化"]\n')
     ads = load_ads(d)
     assert [a.label for a in ads] == ["必ず", "文化だけ", "photo"]
@@ -184,17 +184,33 @@ def test_ad_shelf(tmp_path):
     assert pool.pick(30, 200, strip=False) is None                   # 形の合わない画像は入れない
     pool.begin(2, "文化")
     assert pool.pick(30, 200, strip=False).label == "文化だけ"
-    (d / "b.toml").write_text('[[ads]]\nimage = "nai.png"\n')
+    (d / "b.toml").write_text(encoding="utf-8", data='[[ads]]\nimage = "nai.png"\n')
     with pytest.raises(FileNotFoundError):
         load_ads(d)
 
 
 def test_tv_reports_dropped_details(tmp_path, capsys):
     src = tmp_path / "tv.md"
-    long = "とても長い説明" * 12
-    src.write_text("---\n題字: 試\n日付: 2026-12-27\n面: テレビ\n---\n# [トップ] 見出し\n本文です。\n\n" + "".join(
+    long = "▽".join(["とても長い説明" * 9] * 40)
+    src.write_text(encoding="utf-8", data="---\n題字: 試\n日付: 2026-12-27\n面: テレビ\n---\n# [トップ] 見出し\n本文です。\n\n" + "".join(
         f"# [テレビ] {c}局\n5:00 朝の番組 | 説明\n5:55 {n} | {d}\n6:00 次の番組\n23:00 夜の番組\n\n"
         for c, n, d in [("甲", "短い番組", long), *((x, "普通", "") for x in "乙丙丁戊己")]))
     cli.main(["build", str(src), "-o", str(tmp_path / "o.pdf"), "--json"])
     w = " ".join(json.loads(capsys.readouterr().out)["warnings"])
     assert "説明を省いた番組が1本" in w and "短い番組" in w
+
+
+def test_outline_drawing(tmp_path, monkeypatch):
+    """書体を埋め込めない環境(Windowsなど)では、字を輪郭で描く。"""
+    from PIL import Image
+    from shinbun import ink
+    if ink._libs:
+        monkeypatch.setattr(ink, "_libs", None)
+    out = tmp_path / "o.pdf"
+    src = tmp_path / "a.md"
+    src.write_text(encoding="utf-8", data="# [トップ] 見出しの文字\n" + LONG + "\n")
+    assert cli.main(["build", str(src), "-o", str(out), "--png", "50"]) == 0
+    assert b"/FontFile" not in out.read_bytes()
+    im = Image.open(tmp_path / "o-1.png").convert("L")
+    dark = sum(im.histogram()[:128]) / (im.width * im.height)
+    assert 0.03 < dark < 0.5

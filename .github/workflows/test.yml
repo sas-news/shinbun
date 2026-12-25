@@ -7,14 +7,34 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.13"]
+        include:
+          - { os: ubuntu-latest, python: "3.12" }
+    runs-on: ${{ matrix.os }}
+    env:
+      SHINBUN_FONTS: ${{ github.workspace }}/.fonts
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: |
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - if: runner.os == 'Linux'
+        run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libcairo2-dev libfreetype6 poppler-utils fonts-noto-cjk fonts-noto-cjk-extra
+          sudo apt-get install -y build-essential pkg-config libcairo2-dev libfreetype6
+      - if: runner.os == 'macOS'
+        run: brew install cairo freetype pkgconf
+      - uses: actions/cache@v6
+        with:
+          path: .fonts
+          key: noto-cjk-${{ hashFiles('src/shinbun/fonts.py') }}
+          enableCrossOsArchive: true
+      - run: uv run --python ${{ matrix.python }} shinbun fonts
       - run: uv run --python ${{ matrix.python }} pytest -q -n auto
+      - run: uv run --python ${{ matrix.python }} shinbun build examples/full.md -o out/full.pdf --png 60
+      - uses: actions/upload-artifact@v7
+        with:
+          name: full-${{ matrix.os }}-${{ matrix.python }}
+          path: out/full*

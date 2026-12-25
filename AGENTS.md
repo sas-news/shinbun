@@ -21,6 +21,7 @@ uv run pytest -n auto
 | `compose.py` | 記事の面への振り分け、描画、結果の報告 |
 | `furniture.py` | 題字、欄外、天気、表、番組表、広告 |
 | `ink.py` | 書体の読み込みとCairoでの描画 |
+| `fonts.py` | 書体の取得 |
 | `cli.py` / `mcp_server.py` | 入口 |
 
 流れは、原稿 → `compose.plan`(割り付け) → `compose.Painter`(描画) → PDFと報告。
@@ -32,4 +33,7 @@ uv run pytest -n auto
 - 同じ原稿と設定からは、同じ紙面を作る。
 - 見本に実在の新聞、会社、人物、記事を使わない。
 - 書体は `ink.find_font` で探す。パスを直接書かない。
+- Linux、macOS、Windowsで動かす。ファイルの読み書きにはUTF-8を明示し、外部コマンドに頼らない。
+- 字は `Ink.glyphs` で描く。書体を埋め込めない環境では輪郭になる(`SHINBUN_OUTLINE=1` で試せる)。
+- 自動実行と印刷は、このツールでは扱わない。
 - 新しい入口を足すときも、`compose.build` と `model.make_edition` を使う。
