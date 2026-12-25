@@ -1,6 +1,8 @@
 """足りない書体を、配布元(Noto CJKの公式リポジトリ)から取得する。"""
 from __future__ import annotations
 import hashlib
+import http.client
+import time
 import urllib.request
 from .ink import FONT_HOME, find_font
 
@@ -15,6 +17,17 @@ FILES = {   # 名前: (版と場所, gitのblobハッシュ)
 }
 
 
+def _get(url: str, tries: int = 4) -> bytes:
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return r.read()
+        except (OSError, http.client.IncompleteRead):      # 通信の途切れは少し待ってやり直す
+            if i == tries - 1:
+                raise
+            time.sleep(2 ** i)
+
+
 def fetch(say=print) -> list[str]:
     """無い書体だけを取得し、取得したファイル名を返す。"""
     got = []
@@ -22,8 +35,7 @@ def fetch(say=print) -> list[str]:
         if find_font(name):
             continue
         say(f"取得中: {name}")
-        with urllib.request.urlopen(f"{BASE}/{where}/{name}", timeout=60) as r:
-            data = r.read()
+        data = _get(f"{BASE}/{where}/{name}")
         if hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != sha:
             raise ValueError(f"{name} の中身が想定と違うため、保存しませんでした")
         FONT_HOME.mkdir(parents=True, exist_ok=True)

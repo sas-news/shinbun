@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from pathlib import Path
 import pytest
 from shinbun import cli, compose
@@ -149,7 +150,7 @@ def test_mcp_tools(tmp_path, monkeypatch):
     import sys
 
     async def go():
-        p = StdioServerParameters(command=sys.executable, args=["-m", "shinbun.mcp_server"], env={"SHINBUN_OUT": str(tmp_path)})
+        p = StdioServerParameters(command=sys.executable, args=["-m", "shinbun.mcp_server"], env={"SHINBUN_OUT": str(tmp_path), **{k: v for k, v in os.environ.items() if k == "SHINBUN_FONTS"}})
         async with stdio_client(p) as (r, w), ClientSession(r, w) as s:
             await s.initialize()
             assert {t.name for t in (await s.list_tools()).tools} == {"get_spec", "check_newspaper", "render_newspaper"}
