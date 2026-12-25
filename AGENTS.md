@@ -1,0 +1,35 @@
+# 開発の手引き
+
+原稿を新聞のPDFに組むPythonのツール。CLIとMCPは同じ処理を呼ぶ薄い入口。
+
+## 確かめ方
+
+```bash
+uv run pytest -n auto
+```
+
+紙面の見た目は試験だけでは分からない。割り付けや描画を変えたら `uv run shinbun build examples/full.md -o out/full.pdf --png` で画像を出し、目で見る。`examples/men.md` で残りの面と番組表を確かめる。
+
+## 構成(`src/shinbun/`)
+
+| ファイル | 役割 |
+|---|---|
+| `model.py` | 原稿と設定の型、Markdownの読み込み、広告の棚の読み込み |
+| `text.py` | 縦中横、禁則、行の詰め |
+| `sections.py` | 面の型 |
+| `layout.py` | 1面分の割り付けの探索と採点 |
+| `compose.py` | 記事の面への振り分け、描画、結果の報告 |
+| `furniture.py` | 題字、欄外、天気、表、番組表、広告 |
+| `ink.py` | 書体の読み込みとCairoでの描画 |
+| `cli.py` / `mcp_server.py` | 入口 |
+
+流れは、原稿 → `compose.plan`(割り付け) → `compose.Painter`(描画) → PDFと報告。
+
+## 約束ごと
+
+- 紙面は「段×行×字」のマス目で考える。寸法の単位はmmで、値は `Config` に置く。
+- 本文を無断で削らない。何かを省いたら、報告の `warnings` に出す。
+- 同じ原稿と設定からは、同じ紙面を作る。
+- 見本に実在の新聞、会社、人物、記事を使わない。
+- 書体は `ink.find_font` で探す。パスを直接書かない。
+- 新しい入口を足すときも、`compose.build` と `model.make_edition` を使う。

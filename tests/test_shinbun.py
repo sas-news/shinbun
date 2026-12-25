@@ -1,0 +1,200 @@
+import asyncio
+import json
+from pathlib import Path
+import pytest
+from shinbun import cli, compose
+from shinbun.model import load_config, load_edition, make_edition
+from shinbun.text import NO_END, NO_START, fit_line, make_body
+
+SAMPLE = Path(__file__).parent.parent / "examples/aohama.md"
+LONG = "市は25日、「新しい図書館」を来春に開くと発表した。総額は1200万円で、カフェーも備える。" * 6
+
+
+def used(ed, cfg, seed=0):
+    return compose.plan(ed, cfg, SAMPLE.parent, seed)
+
+
+def check_pages(pages):
+    """重なりとすき間がなく、本文が全部入る。"""
+    for pg in pages:
+        if pg.st.kind != "news":
+            continue
+        g, W = {}, pg.cfg.lines
+
+        def put(d, a, b):
+            for l in range(a, b):
+                assert 0 <= l < W and 0 <= d < pg.rows
+                assert (d, l) not in g, "重なり"
+                g[d, l] = 1
+        for f in pg.fixed:
+            for d in range(f.a, f.a + f.k):
+                put(d, f.s, f.e)
+        for q in pg.places:
+            t = 1 if q.head and q.head.banner else 0
+            cap = 0
+            for d, (s, e) in enumerate(zip(q.starts, q.ends)):
+                put(q.a + d, s, e)
+                if q.kind == "fill":
+                    continue
+                cap += 0 if t and d == 0 else e - s - (q.kind == "box")
+                if q.kind == "box" or d < t + q.head.rows:
+                    ph = q.photo and q.photo[0] <= q.a + d < q.photo[0] + q.photo[1]
+                    if not (t and d == 0):
+                        put(q.a + d, q.s, s)
+                        assert s - q.s == q.head.w + (q.photo[3] if ph else 0)
+            if q.art >= 0:
+                n = len(pg.items[q.art].body.at(q.n))
+                assert n <= q.n <= cap <= q.n + 4, "本文があふれる"
+        assert len(g) == pg.rows * W, "すき間"
+
+
+def ids(pages):
+    return sorted([p.items[q.art].art.id for p in pages for q in p.places if q.art >= 0]
+                  + [f.data[0].id for p in pages for f in p.fixed if f.kind in ("column", "editorial")])
+
+
+@pytest.mark.parametrize("n", [11, 12, 13])
+def test_line_breaking(n):
+    b = make_body(LONG, n, "western")
+    for size in (b.nmax, b.nmin):
+        ls = b.at(size)
+        src = "".join(u.text for u in sum((l for l, _ in ls), []))
+        assert src == "".join(u.text for u in sum((l for l, _ in b.at(b.nmax)), []))
+        for i, (l, last) in enumerate(ls):
+            assert i == 0 or l[0].text not in NO_START
+            assert last or l[-1].text not in NO_END
+            u, y, a = fit_line(l, n, last)[-1]
+            assert y + a <= n + 1e-6
+            if not last:
+                assert not (l[-1].text in "０１２３４５６７８９" and ls[i + 1][0][0].text in "０１２３４５６７８９")
+
+
+@pytest.mark.parametrize("paper,seed,sets", [("a3", 0, []), ("a3", 3, []), ("blanket", 0, []), ("a3", 0, ["chars=13"])])
+def test_sample_layout(paper, seed, sets):
+    ed, _ = load_edition(str(SAMPLE))
+    cfg = load_config(paper, None, sets)
+    pages = used(ed, cfg, seed)
+    check_pages(pages)
+    assert ids(pages) == sorted(a.id for a in ed.articles)
+
+
+@pytest.mark.parametrize("arts", [
+    [dict(headline="短い記事", body="一行だけ。")],
+    [dict(headline="とても長い見出しがついた記事をそのまま渡した場合の動作を確かめる", body=LONG)],
+    [dict(headline="長文の記事", subheads=["続きは次の面へ"], body="\n".join([LONG] * 14)), dict(headline="もう一本", body=LONG)],
+    [dict(headline=f"記事その{i}", body=LONG[:150 + i * 20], priority=1 + i % 4) for i in range(18)],
+    [dict(headline="潮風", body=LONG, kind="column")],
+])
+def test_odd_input(arts, tmp_path):
+    ed, cfg = make_edition({"articles": arts}), load_config()
+    pages = used(ed, cfg)
+    check_pages(pages)
+    if len(arts) == 2:                       # 長文は分割されても文章が欠けない
+        parts = [p.items[q.art].art for p in pages for q in p.places if q.art >= 0]
+        n = sum(a.body.count("図書館") for a in parts)
+        assert n == sum(a["body"].count("図書館") for a in arts)
+
+
+def test_all_sections():
+    ed, _ = load_edition(str(SAMPLE.parent / "full.md"))
+    pages = used(ed, load_config())
+    check_pages(pages)
+    assert ids(pages) == sorted(a.id for a in ed.articles)
+    by = {p.name: p for p in pages}
+    kinds = lambda n: {f.kind for f in by[n].fixed}
+    assert kinds("社会") == {"comic"} and kinds("オピニオン") == {"editorial"}
+    assert kinds("経済") == kinds("スポーツ") == {"table"}
+    assert by["オピニオン"].cfg.rows < by["経済"].cfg.rows and pages[-1].name == "テレビ"
+
+
+def test_switch_presets():
+    art = [dict(headline=f"記事{i}の見出し", body=LONG, section=x) for i, x in enumerate(["うみ", "うみ", "社会", None])]
+    d = {"articles": art, "pages": [{"name": "社会"}, {"name": "うみ", "preset": "スポーツ"}, {"name": "全面広告"}]}
+    pages = used(make_edition(d), load_config())
+    check_pages(pages)
+    assert [(p.name, p.st.font) for p in pages[1:3]] == [("社会", "gothic"), ("うみ", "gothic")]
+    assert pages[2].st.head_scale == 1.35 and pages[3].st.kind == "ad"
+    d["pages"][1]["preset"] = "なし"
+    with pytest.raises(ValueError, match="面の型"):
+        used(make_edition(d), load_config())
+
+
+def test_box_text_stays_inside_frame():
+    """囲みの字が二重枠の内側の線にかからない。"""
+    for paper in ("a3", "blanket"):
+        cfg = load_config(paper)
+        pt = compose.Painter.__new__(compose.Painter)
+        pt.cfg = cfg
+        for k in (2, 3, 5):
+            y0, pitch, ch = pt.inset(1, k)
+            gap = pitch - cfg.chars * ch
+            assert y0 + gap / 2 > pt.Y(1) + 1 + 1 + .5
+            assert y0 + k * pitch - gap / 2 < pt.Y(1 + k) - 1 - 1 - .5
+
+
+def test_cli_json(tmp_path, capsys):
+    out = tmp_path / "a.pdf"
+    assert cli.main(["build", str(SAMPLE), "-o", str(out), "--json"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["pages"] == 2 and out.read_bytes()[:4] == b"%PDF"
+    bad = tmp_path / "b.md"
+    bad.write_text("# 見出し\n![x](nai.png)\n本文。\n")
+    assert cli.main(["check", str(bad), "--json"]) == 1
+    assert "写真がありません" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_mcp_tools(tmp_path, monkeypatch):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    import sys
+
+    async def go():
+        p = StdioServerParameters(command=sys.executable, args=["-m", "shinbun.mcp_server"], env={"SHINBUN_OUT": str(tmp_path)})
+        async with stdio_client(p) as (r, w), ClientSession(r, w) as s:
+            await s.initialize()
+            assert {t.name for t in (await s.list_tools()).tools} == {"get_spec", "check_newspaper", "render_newspaper"}
+            res = await s.call_tool("render_newspaper", {"edition": {"articles": [{"headline": "試験の記事", "body": LONG}]}})
+            assert not res.is_error, res.content
+            return json.loads(res.content[0].text)
+    assert Path(asyncio.run(go())["pdf"]).exists()
+
+
+def test_short_articles_use_one_row(tmp_path, capsys):
+    cli.main(["build", str(SAMPLE.parent / "men.md"), "-o", str(tmp_path / "o.pdf"), "--json"])
+    rep = json.loads(capsys.readouterr().out)
+    assert sum(a.get("rows") == 1 for a in rep["articles"]) >= 10
+    assert "onsen" in [a["ad"] for a in rep["ads"]]
+
+
+def test_ad_shelf(tmp_path):
+    from PIL import Image
+    from shinbun import furniture as fu
+    from shinbun.model import load_ads
+    d = tmp_path / "ads"
+    d.mkdir()
+    Image.new("L", (300, 200), 128).save(d / "photo.png")
+    (d / "a.toml").write_text('[[ads]]\nuse = "must"\ntitle = "必ず"\ncompany = "甲"\n'
+                              '[[ads]]\ntitle = "文化だけ"\ncompany = "乙"\nsections = ["文化"]\n')
+    ads = load_ads(d)
+    assert [a.label for a in ads] == ["必ず", "文化だけ", "photo"]
+    pool = fu.AdPool(make_edition({"articles": [{"headline": "見出し", "body": "本文。"}]}), d, False, False, ads)
+    pool.begin(1, "1面")
+    assert pool.pick(150, 100).label == "必ず"                       # 必ず載せる広告が先
+    assert pool.pick(150, 100, strip=False).label == "photo"         # 面の条件が合わない広告は出ない
+    assert pool.pick(30, 200, strip=False) is None                   # 形の合わない画像は入れない
+    pool.begin(2, "文化")
+    assert pool.pick(30, 200, strip=False).label == "文化だけ"
+    (d / "b.toml").write_text('[[ads]]\nimage = "nai.png"\n')
+    with pytest.raises(FileNotFoundError):
+        load_ads(d)
+
+
+def test_tv_reports_dropped_details(tmp_path, capsys):
+    src = tmp_path / "tv.md"
+    long = "とても長い説明" * 12
+    src.write_text("---\n題字: 試\n日付: 2026-12-27\n面: テレビ\n---\n# [トップ] 見出し\n本文です。\n\n" + "".join(
+        f"# [テレビ] {c}局\n5:00 朝の番組 | 説明\n5:55 {n} | {d}\n6:00 次の番組\n23:00 夜の番組\n\n"
+        for c, n, d in [("甲", "短い番組", long), *((x, "普通", "") for x in "乙丙丁戊己")]))
+    cli.main(["build", str(src), "-o", str(tmp_path / "o.pdf"), "--json"])
+    w = " ".join(json.loads(capsys.readouterr().out)["warnings"])
+    assert "説明を省いた番組が1本" in w and "短い番組" in w
