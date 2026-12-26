@@ -86,7 +86,7 @@ style = "full"          # 全面広告用。book は1面下の書籍広告
 
 ```toml
 chars = 13               # 1行の字数
-color = true             # 写真をカラーにする
+color = [1, 8]           # カラーにするページ。true なら全ページ、省くと白黒
 font_dir = "/path/to/fonts"   # 書体を標準の場所以外から読むとき
 
 [sections.スポーツ]       # 型の値を変える

@@ -216,6 +216,47 @@ def test_advice(tmp_path, capsys):
     assert "分量の目安" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("paper,sheet,n,size", [("a3", "a4", 2, (297, 210)), ("blanket", "a4", 4, (210, 297)), ("blanket", "a3", 2, (420, 297))])
+def test_split_sheets(tmp_path, paper, sheet, n, size):
+    """原寸のまま、どの紙も刷れる範囲に収まり、紙面全体を重なり付きで覆う。"""
+    import pypdfium2
+    from shinbun import export
+    cfg = load_config(paper)
+    out = tmp_path / "a.pdf"
+    ed = make_edition({"articles": [dict(headline="見出しの文字", body=LONG)]})
+    compose.build(ed, cfg, tmp_path, out)
+    rep = export.split_pdf(out, sheet, cfg, compose.load_fonts(cfg))
+    assert rep["sheets_per_page"] == n
+    with pypdfium2.PdfDocument(out) as a, pypdfium2.PdfDocument(rep["pdf"]) as b:
+        assert len(b) == n * len(a)
+        assert [round(v / 72 * 25.4) for v in b[0].get_size()] == list(size)
+    for length, start, s in ((cfg.lines * cfg.line_pitch + 1, 11, size[0]), (cfg.rows * cfg.row_pitch + 12, 9, size[1])):
+        at, cuts = export.tiles(length, start, s)
+        p = s - 2 * export.MARGIN
+        assert at[0] <= start + 1e-6 and at[-1] + p >= start + length - 1e-6
+        assert all(y + export.LAP[0] <= x + p + 1e-6 for x, y in zip(at, at[1:]))
+    if paper == "a3":
+        with pytest.raises(ValueError, match="分割は要りません"):
+            export.split_pdf(out, "a3", cfg, compose.load_fonts(cfg))
+
+
+def test_color_pages(tmp_path, capsys):
+    """既定は白黒。選んだページの写真だけがカラーになる。"""
+    from PIL import Image
+    Image.new("RGB", (300, 200), (220, 40, 40)).save(tmp_path / "p.png")
+    src = tmp_path / "a.md"
+    src.write_text(encoding="utf-8", data=f"# [トップ] 見出しの文字\n![](p.png)\n{LONG}\n\n# [社会/トップ] 二つ目の記事\n![](p.png)\n{LONG}\n")
+
+    def red(*args):
+        assert cli.main(["build", str(src), "-o", str(tmp_path / "o.pdf"), "--jpg", "40", "--json", *args]) == 0
+        return [max(r - g for _, (r, g, b) in Image.open(f).convert("RGB").getcolors(1 << 20)) > 80
+                for f in json.loads(capsys.readouterr().out)["jpg"]]
+    assert red() == [False, False]
+    assert red("--color", "2") == [False, True]
+    assert red("--color", "all") == [True, True]
+    assert cli.main(["check", str(src), "--color", "赤", "--json"]) == 1
+
+
 def test_headline_keeps_words():
     from shinbun.layout import split_headline
     assert not any(x.endswith("MiniCP") or x.startswith("-o") for x in split_headline("MiniCPM-o 5.5公開", 38, 17))

@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 from PIL import Image, ImageOps
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator, model_validator
 
 
 class _M(BaseModel):
@@ -123,13 +123,29 @@ class Config(_M):
     line_pitch: float = 5.35
     top: float = 20
     digits: Literal["western", "kanji"] = "western"
-    color: bool = False
+    color: bool | list[int] = Field(default=False, description="写真・漫画・画像広告をカラーにする。[1, 8] のようにページも選べる")
     ads_dir: str = Field(default="ads", description="広告の棚。原稿と同じ場所から見たフォルダー")
     sample_ads: bool = Field(default=True, description="広告が足りない枠を架空の見本広告で埋める")
     font_dir: str = Field(default="", description="書体のフォルダー。空なら標準の場所から探す")
     body_font: str = "NotoSerifCJK-Medium.ttc"
     max_pages: int = 24
     sections: dict[str, dict] = Field(default={}, description="面の型の上書き・追加")
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def _color(cls, v):
+        """コマンドからは all や 1,8 の形でも受け取る。"""
+        if not isinstance(v, str):
+            return v
+        if v.strip().lower() in ("all", "true", "false", "none"):
+            return v.strip().lower() in ("all", "true")
+        try:
+            return [int(x) for x in v.replace("、", ",").split(",")]
+        except ValueError:
+            raise ValueError("colorは all か、1,8 のようなページ番号で指定してください") from None
+
+    def in_color(self, page: int) -> bool:
+        return self.color if isinstance(self.color, bool) else page in self.color
 
     @model_validator(mode="after")
     def _fit(self):

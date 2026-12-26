@@ -288,9 +288,10 @@ def _column_units(a: Article, cfg: Config):
 class Painter:
     def __init__(self, ed, cfg: Config, base, out, fonts):
         self.ed, self.cfg, self.base = ed, cfg, base
+        self.whole = cfg                       # 紙面全体の設定。cfgはページごとに入れ替わる
         self.k = Ink(out, cfg.page_w, cfg.page_h, fonts)
         self.x0 = (cfg.page_w - cfg.lines * cfg.line_pitch) / 2
-        self.ads = fu.AdPool(ed, base, cfg.sample_ads, cfg.color, load_ads(base / cfg.ads_dir))
+        self.ads = fu.AdPool(ed, base, cfg.sample_ads, False, load_ads(base / cfg.ads_dir))
         self.notes = []
 
     def X(self, l): return self.x0 + (self.cfg.lines - l) * self.cfg.line_pitch
@@ -538,7 +539,8 @@ class Painter:
         k.gray(1)
         k.c.paint()
         k.gray(0)
-        self.cfg, self.st = pg.cfg, pg.st
+        self.cfg, self.st = pg.cfg.model_copy(update={"color": self.whole.in_color(pg.no)}), pg.st
+        self.ads.color = self.cfg.color
         self.ads.begin(pg.no, pg.name)
         c = pg.cfg
         fu.running_head(k, ed, pg.no, self.x0, c.top - 2, W, pg.name, pg.st.plate)

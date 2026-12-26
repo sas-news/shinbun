@@ -53,27 +53,15 @@ def spec(cfg: Config) -> dict:
     }
 
 
-def to_png(pdf: Path, dpi: int) -> list[str]:
-    import pypdfium2
-    for old in pdf.parent.glob(f"{pdf.stem}-[0-9]*.png"):
-        old.unlink()
-    out = []
-    with pypdfium2.PdfDocument(pdf) as doc:
-        for i in range(len(doc)):
-            p = pdf.with_name(f"{pdf.stem}-{i + 1:0{len(str(len(doc)))}}.png")
-            doc[i].render(scale=dpi / 72).to_pil().save(p)
-            out.append(str(p))
-    return out
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="shinbun", description="記事を渡すと日本の新聞のPDFを作る")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
         p.add_argument("--paper", choices=PRESETS, default="a3", help="判型")
+        p.add_argument("--color", metavar="all|1,8", help="写真をカラーにする。ページ番号でも選べる(省くと白黒)")
         p.add_argument("--config", help="設定ファイル(TOML)")
-        p.add_argument("--set", action="append", metavar="名前=値", help="設定を1つ変える。例: --set chars=13")
+        p.add_argument("--set", action="append", default=[], metavar="名前=値", help="設定を1つ変える。例: --set chars=13")
         p.add_argument("--json", action="store_true", help="結果をJSONで出す")
     b = sub.add_parser("build", help="PDFを作る")
     c = sub.add_parser("check", help="PDFを作らず、どこに何行で入るかを調べる")
@@ -82,7 +70,9 @@ def main(argv=None):
         p.add_argument("--variant", type=int, default=0, help="別案の番号。0が最良案")
         common(p)
     b.add_argument("-o", "--out", default="out/shinbun.pdf")
-    b.add_argument("--png", type=int, nargs="?", const=100, metavar="DPI", help="確認用の画像も出す")
+    b.add_argument("--png", type=int, nargs="?", const=100, metavar="DPI", help="ページごとのPNG画像も出す(省くと100dpi)")
+    b.add_argument("--jpg", type=int, nargs="?", const=150, metavar="DPI", help="ページごとのJPEG画像も出す(省くと150dpi)")
+    b.add_argument("--split", choices=["a4", "a3"], help="原寸のまま小さい紙に分けた、貼り合わせ用のPDFも出す")
     common(sub.add_parser("spec", help="必要な本数・字数・書式を表示する"))
     common(sub.add_parser("sections", help="面の型(プリセット)を一覧する"))
     sub.add_parser("guide", help="紙面づくりの手引き(分量、記事と見出しの書き方、点検)を読む")
@@ -109,7 +99,7 @@ def main(argv=None):
             p.write_text(TEMPLATE, encoding="utf-8")
             print(f"{p} を作りました。書き方は shinbun guide 、書き終えたら shinbun build {p}")
             return 0
-        cfg = load_config(a.paper, a.config, a.set)
+        cfg = load_config(a.paper, a.config, a.set + ([f"color={a.color}"] if a.color else []))
         if a.cmd == "sections":
             t = section_table(cfg.sections)
             if a.json:
@@ -121,12 +111,16 @@ def main(argv=None):
         if a.cmd == "spec":
             print(json.dumps(spec(cfg), ensure_ascii=False, indent=2))
             return 0
-        from .compose import build
+        from .compose import build, load_fonts
+        from .export import split_pdf, to_images
         ed, base = load_edition(a.edition)
         out = Path(a.out) if a.cmd == "build" else None
         rep = build(ed, cfg, base, out, a.variant)
-        if out and a.png:
-            rep["png"] = to_png(out, a.png)
+        for kind in ("png", "jpg"):
+            if out and getattr(a, kind):
+                rep[kind] = to_images(out, getattr(a, kind), kind, cfg)
+        if out and a.split:
+            rep["split"] = split_pdf(out, a.split, cfg, load_fonts(cfg))
     except Exception as e:                      # 入口なので、利用者向けの短い説明に変えて返す
         if getattr(a, "json", False):
             print(json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -145,6 +139,9 @@ def main(argv=None):
         print("注意:", w)
     if out:
         print(f"{rep['pages']}ページ → {out}")
+        if a.split:
+            t = rep["split"]
+            print(f"貼り合わせ用 1ページあたり{t['sheet']}{t['orientation']}{t['sheets_per_page']}枚 → {t['pdf']}")
     return 0
 
 

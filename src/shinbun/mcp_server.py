@@ -2,10 +2,12 @@
 from __future__ import annotations
 import os
 from pathlib import Path
+from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from . import guide
-from .cli import spec, to_png
-from .compose import build
+from .cli import spec
+from .compose import build, load_fonts
+from .export import split_pdf, to_images
 from .model import Edition, load_config, make_edition
 
 mcp = MCPServer("shinbun", instructions=(
@@ -35,13 +37,24 @@ def check_newspaper(edition: Edition, paper: str = "a3") -> dict:
 
 
 @mcp.tool()
-def render_newspaper(edition: Edition, paper: str = "a3", variant: int = 0, preview: bool = False) -> dict:
-    """新聞のPDFを作り、保存先と割り付け結果を返す。variantを変えると別案になる。"""
+def render_newspaper(edition: Edition, paper: str = "a3", variant: int = 0, preview: bool = False,
+                     color: bool | list[int] = False, split: Literal["a4", "a3"] | None = None,
+                     image: Literal["png", "jpg"] | None = None, dpi: int = 150) -> dict:
+    """新聞のPDFを作り、保存先と割り付け結果を返す。variantを変えると別案になる。
+
+    preview: 確認用の粗いPNGも出す。color: 写真をカラーにする。trueで全ページ、[1, 8]でそのページだけ。
+    split: 小さい紙に原寸で分けた、貼り合わせ用のPDFも出す。image: ページごとの画像をdpiの細かさで出す。
+    """
     ed = make_edition(edition.model_dump(mode="json"))
     out = OUT / f"{ed.date:%Y-%m-%d}-{paper}.pdf"
-    rep = build(ed, load_config(paper), OUT, out, variant)
-    if preview:
-        rep["png"] = to_png(out, 80)
+    cfg = load_config(paper).model_copy(update={"color": color})
+    rep = build(ed, cfg, OUT, out, variant)
+    if preview and image != "png":
+        rep["png"] = to_images(out, 80, "png", cfg)
+    if image:
+        rep[image] = to_images(out, dpi, image, cfg)
+    if split:
+        rep["split"] = split_pdf(out, split, cfg, load_fonts(cfg))
     return rep
 
 
