@@ -309,13 +309,8 @@ class Ink:
             im = ImageOps.autocontrast(im.convert("L"), cutoff=0.5)
         buf = io.BytesIO()
         im.convert("RGB").save(buf, "PNG")
-        big = buf.tell() > 400_000
         buf.seek(0)
         s = cairo.ImageSurface.create_from_png(buf)
-        if big:                                      # 写真はJPEGのまま埋め込み、PDFを軽くする
-            jpg = io.BytesIO()
-            im.save(jpg, "JPEG", quality=92, subsampling=0)
-            s.set_mime_data(cairo.MIME_TYPE_JPEG, jpg.getvalue())
         self.c.save()
         self.c.translate(x, y)
         self.c.scale(w / px[0], h / px[1])
