@@ -76,6 +76,34 @@ def split_pdf(pdf: Path, sheet: str, cfg: Config, fonts: dict[str, Font]) -> dic
     return {"pdf": str(out), "sheet": sheet.upper(), "orientation": "横" if sw > sh else "縦", "sheets_per_page": n}
 
 
+def booklet_order(pages: int) -> list[tuple[int, int]]:
+    """右開きの冊子の面付け。1枚ずつ、外側・内側の順に (左, 右) のページ番号を返す。
+
+    重ねて折ると、1ページ目が表紙、最後が裏表紙になる。足りないページは末尾の白紙になる。
+    """
+    n = math.ceil(pages / 4) * 4
+    return [side for s in range(0, n // 2, 2) for side in ((s + 1, n - s), (n - s - 1, s + 2))]
+
+
+def booklet_pdf(pdf: Path, cfg: Config) -> dict:
+    """A3横の両面に4ページを並べる。折るとA4の新聞になる。"""
+    w, h = SHEETS["a3"][::-1]
+    out = pdf.with_name(f"{pdf.stem}-booklet.pdf")
+    with pdfium.PdfDocument(pdf) as src, pdfium.PdfDocument.new() as seq:
+        n = len(src)
+        order = [q for side in booklet_order(n) for q in side]
+        seq.import_pages(src, [q - 1 for q in order if q <= n])
+        for i, q in enumerate(order):
+            if q > n:
+                seq.new_page(cfg.page_w * MM, cfg.page_h * MM, i)
+        raw = pdfium.raw.FPDF_ImportNPagesToOne(seq, w * MM, h * MM, 2, 1)
+        if not raw:
+            raise RuntimeError("冊子のPDFを作れませんでした")
+        with pdfium.PdfDocument(raw) as dst:
+            dst.save(out)
+    return {"pdf": str(out), "sheets": len(order) // 4, "blank_pages": len(order) - n}
+
+
 def _marks(k: Ink, name, size, box, tx, ty, xcut, ycut, c, r):
     """紙面の外側の余白に、継ぎ目の印と貼り方を書く。"""
     x0, y0, w, h = box

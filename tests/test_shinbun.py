@@ -240,6 +240,36 @@ def test_split_sheets(tmp_path, paper, sheet, n, size):
             export.split_pdf(out, "a3", cfg, compose.load_fonts(cfg))
 
 
+@pytest.mark.parametrize("n", [1, 4, 7, 8])
+def test_booklet_order(n):
+    """重ねて折り、右開きでめくると、ページが順に並ぶ。"""
+    from shinbun.export import booklet_order
+    sides = booklet_order(n)
+    total = len(sides) * 2
+    assert total % 4 == 0 and total - n < 4
+    outer, inner = sides[::2], sides[1::2]
+    # 表紙側の半分: 外側の左の裏は、内側の右。裏表紙側はその逆順
+    front = [q for o, i in zip(outer, inner) for q in (o[0], i[1])]
+    back = [q for o, i in reversed(list(zip(outer, inner))) for q in (i[0], o[1])]
+    assert front + back == list(range(1, total + 1))
+
+
+def test_booklet_pdf(tmp_path, capsys):
+    import pypdfium2
+    out = tmp_path / "a.pdf"
+    assert cli.main(["build", str(SAMPLE), "-o", str(out), "--booklet", "--json"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["pages"] == 2 and rep["booklet"]["sheets"] == 1 and rep["booklet"]["blank_pages"] == 2
+    with pypdfium2.PdfDocument(rep["booklet"]["pdf"]) as d:
+        assert len(d) == 2 and [round(v / 72 * 25.4) for v in d[0].get_size()] == [420, 297]
+
+        def dark(i, right):                     # 外側は左に1ページ、内側は右に2ページ。残りは白紙
+            im = d[i].render(scale=.5).to_pil().convert("L")
+            half = im.crop((im.width // 2 * right, 0, im.width // 2 * (1 + right), im.height))
+            return sum(half.histogram()[:128]) > 500
+        assert [dark(0, 0), dark(0, 1), dark(1, 0), dark(1, 1)] == [True, False, False, True]
+
+
 def test_color_pages(tmp_path, capsys):
     """既定は白黒。選んだページの写真だけがカラーになる。"""
     from PIL import Image

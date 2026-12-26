@@ -7,7 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from . import guide
 from .cli import spec
 from .compose import build, load_fonts
-from .export import split_pdf, to_images
+from .export import booklet_pdf, split_pdf, to_images
 from .model import Edition, load_config, make_edition
 
 mcp = MCPServer("shinbun", instructions=(
@@ -39,11 +39,13 @@ def check_newspaper(edition: Edition, paper: str = "a3") -> dict:
 @mcp.tool()
 def render_newspaper(edition: Edition, paper: str = "a3", variant: int = 0, preview: bool = False,
                      color: bool | list[int] = False, split: Literal["a4", "a3"] | None = None,
-                     image: Literal["png", "jpg"] | None = None, dpi: int = 150) -> dict:
+                     image: Literal["png", "jpg"] | None = None, dpi: int = 150,
+                     booklet: bool = False) -> dict:
     """新聞のPDFを作り、保存先と割り付け結果を返す。variantを変えると別案になる。
 
     preview: 確認用の粗いPNGも出す。color: 写真をカラーにする。trueで全ページ、[1, 8]でそのページだけ。
     split: 小さい紙に原寸で分けた、貼り合わせ用のPDFも出す。image: ページごとの画像をdpiの細かさで出す。
+    booklet: A3の両面に4ページずつ並べ、折るとA4の新聞になる右開きのPDFも出す。
     """
     ed = make_edition(edition.model_dump(mode="json"))
     out = OUT / f"{ed.date:%Y-%m-%d}-{paper}.pdf"
@@ -55,6 +57,8 @@ def render_newspaper(edition: Edition, paper: str = "a3", variant: int = 0, prev
         rep[image] = to_images(out, dpi, image, cfg)
     if split:
         rep["split"] = split_pdf(out, split, cfg, load_fonts(cfg))
+    if booklet:
+        rep["booklet"] = booklet_pdf(out, cfg)
     return rep
 
 

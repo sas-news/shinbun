@@ -73,6 +73,7 @@ def main(argv=None):
     b.add_argument("--png", type=int, nargs="?", const=100, metavar="DPI", help="ページごとのPNG画像も出す(省くと100dpi)")
     b.add_argument("--jpg", type=int, nargs="?", const=150, metavar="DPI", help="ページごとのJPEG画像も出す(省くと150dpi)")
     b.add_argument("--split", choices=["a4", "a3"], help="原寸のまま小さい紙に分けた、貼り合わせ用のPDFも出す")
+    b.add_argument("--booklet", action="store_true", help="A3の両面に4ページずつ並べ、折るとA4の新聞になるPDFも出す")
     common(sub.add_parser("spec", help="必要な本数・字数・書式を表示する"))
     common(sub.add_parser("sections", help="面の型(プリセット)を一覧する"))
     sub.add_parser("guide", help="紙面づくりの手引き(分量、記事と見出しの書き方、点検)を読む")
@@ -112,7 +113,7 @@ def main(argv=None):
             print(json.dumps(spec(cfg), ensure_ascii=False, indent=2))
             return 0
         from .compose import build, load_fonts
-        from .export import split_pdf, to_images
+        from .export import booklet_pdf, split_pdf, to_images
         ed, base = load_edition(a.edition)
         out = Path(a.out) if a.cmd == "build" else None
         rep = build(ed, cfg, base, out, a.variant)
@@ -121,6 +122,8 @@ def main(argv=None):
                 rep[kind] = to_images(out, getattr(a, kind), kind, cfg)
         if out and a.split:
             rep["split"] = split_pdf(out, a.split, cfg, load_fonts(cfg))
+        if out and a.booklet:
+            rep["booklet"] = booklet_pdf(out, cfg)
     except Exception as e:                      # 入口なので、利用者向けの短い説明に変えて返す
         if getattr(a, "json", False):
             print(json.dumps({"error": str(e)}, ensure_ascii=False))
@@ -142,6 +145,10 @@ def main(argv=None):
         if a.split:
             t = rep["split"]
             print(f"貼り合わせ用 1ページあたり{t['sheet']}{t['orientation']}{t['sheets_per_page']}枚 → {t['pdf']}")
+        if a.booklet:
+            t = rep["booklet"]
+            blank = f"、末尾に白紙{t['blank_pages']}ページ" if t["blank_pages"] else ""
+            print(f"冊子 A3両面{t['sheets']}枚{blank} → {t['pdf']}")
     return 0
 
 

@@ -22,7 +22,7 @@ uv run pytest -n auto
 | `compose.py` | 記事の面への振り分け、描画、結果の報告 |
 | `furniture.py` | 題字、欄外、天気、表、番組表、広告 |
 | `ink.py` | 書体の読み込みとCairoでの描画 |
-| `export.py` | 画像と、貼り合わせ用の分割PDFの書き出し |
+| `export.py` | 画像、貼り合わせ用の分割PDF、冊子の書き出し |
 | `fonts.py` | 書体の取得 |
 | `cli.py` / `mcp_server.py` | 入口 |
 
