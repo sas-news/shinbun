@@ -78,7 +78,7 @@ def main():
     fonts(SITE / "fonts")
     sample(SITE / "sample")
     info = {"wheel": next(SITE.glob("*.whl")).name, "fonts": sorted(p.name for p in (SITE / "fonts").iterdir()),
-            "guide": guide.text(), "lengths": guide.lengths(load_config()),
+            "lengths": guide.lengths(load_config()),
             "sections": {n: s.about for n, s in SECTIONS.items() if s.kind == "news"}}
     (SITE / "info.json").write_text(json.dumps(info, ensure_ascii=False), "utf-8")
     print(f"{SITE}  {sum(p.stat().st_size for p in SITE.rglob('*') if p.is_file()) / 1e6:.1f}MB")

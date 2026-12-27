@@ -31,7 +31,7 @@ uv run pytest -n auto
 
 ## Webデモ(`web/`)
 
-ツール本体をブラウザーの中(Pyodide)で動かす静的なサイト。`build.py` が配布物を `out/site` に作る。
+ツールを紹介するためのデモ。本体をブラウザーの中(Pyodide)で動かす静的なサイトで、詳しい説明はGitHubの文書へつなぐ。`build.py` が配布物を `out/site` に作る。
 
 ```bash
 uv run --with fonttools python web/build.py

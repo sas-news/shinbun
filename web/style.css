@@ -2,9 +2,16 @@
 @media (prefers-color-scheme: dark) { :root { --bg: #1a1c1e; --card: #26292c; --ink: #eceeef; --dim: #a4abb1; --line: #454b50; --act: #eceeef; --on: #16181a; --bad: #ff9a8f; --good: #84d6a2; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); color: var(--ink); font: 15px/1.7 system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: var(--bg); color: var(--ink); font: 15px/1.7 system-ui, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
 header { display: flex; align-items: center; gap: 8px 20px; padding: 8px 20px; border-bottom: 3px double var(--ink); background: var(--card); }
 h1 { font: 700 23px/1.2 "Hiragino Mincho ProN", "Noto Serif JP", "Yu Mincho", serif; margin: 0; }
+h1 { white-space: nowrap; }
+h1 small { font: 400 13px/1 system-ui, sans-serif; color: var(--dim); }
+a { color: inherit; }
+a.main { border-radius: 5px; padding: 6px 16px; text-decoration: none; white-space: nowrap; }
+#intro { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 28px; padding: 9px 20px; font-size: 14px; background: var(--card); border-bottom: 1px solid var(--line); }
+#intro p { margin: 0; }
+#intro p:last-child { display: flex; flex-wrap: wrap; gap: 0 18px; }
 nav { flex: 1; display: flex; gap: 6px; }
 h2 { font-size: 17px; margin: 0; }
 button, summary, .file, select, input, textarea { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 5px; background: var(--card); padding: 5px 11px; }
@@ -86,7 +93,9 @@ dialog form { display: grid; gap: 12px; }
 dialog p, dialog ol { margin: 0; }
 #tabs { display: none; }
 @media (max-width: 860px) {
-  body { grid-template-rows: auto minmax(0, 1fr) auto; }
+  body { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  #intro { padding: 8px 12px; font-size: 13px; }
+  #intro span { display: none; }
   header { flex-wrap: wrap; padding: 8px 12px; }
   h1 { flex: 1; }
   nav { order: 3; flex: 1 0 100%; overflow-x: auto; }

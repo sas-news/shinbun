@@ -324,47 +324,8 @@ function markdown() {
   return out.join("\n");
 }
 
-function prompt() {
-  const topic = $("#topic").value.trim();
-  return `新聞の1面の原稿を書いてください。返事は、下の書式のMarkdownだけを1つのコードブロックに入れてください。
-
-## 話題や材料
-${topic || "(ここに話題や材料を書く)"}
-
-材料にない事実、数字、発言、人名は作らないでください。分量に足りないときは、先に私へ質問してください。
-
-## 書式
-\`\`\`markdown
----
-題字: ${$("#paper").value.trim() || "日日新聞"}
-日付: ${$("#date").value}
----
-# [トップ] 主見出し
-## 脇見出し
-本文。改行で段落が分かれる。
-
-# [準トップ] 主見出し
-## 脇見出し
-本文。
-
-# [記事] 主見出し
-本文。
-
-# [短信] 主見出し
-本文。
-
-# [コラム] 題名
-本文。
-\`\`\`
-
-${info.guide.split("## 手順")[0].trim()}
-
-## 本文の書き方${info.guide.split("## 本文の書き方")[1].split("## 写真、表、広告")[0].trimEnd()}
-`;
-}
-
 async function openText(text) {
-  const m = text.match(/```(?:markdown|md)?\s*\n([\s\S]*?)\n```/); // AIの返事ならコードブロックの中身だけを使う
+  const m = text.match(/```(?:markdown|md)?\s*\n([\s\S]*?)\n```/); // コードブロックごと貼られたら、中身だけを使う
   $("#open-error").textContent = "読み込んでいます。初回は少しかかります。";
   $("#open-go").disabled = true;
   try {
@@ -429,12 +390,6 @@ $("#tabs").onclick = (e) => e.target.dataset.view && (document.body.dataset.view
 $("#open").onclick = () => $("#open-dialog").showModal();
 $("#file").onchange = async (e) => { if (e.target.files[0]) $("#paste").value = await e.target.files[0].text(); };
 $("#open-go").onclick = () => $("#paste").value.trim() ? openText($("#paste").value) : ($("#open-error").textContent = "原稿を選ぶか、貼り付けてください。");
-$("#ai").onclick = () => $("#ai-dialog").showModal();
-$("#to-open").onclick = () => { $("#ai-dialog").close(); $("#open-dialog").showModal(); };
-$("#copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(prompt()); $("#copied").textContent = "コピーしました。AIに貼り付けてください。"; }
-  catch { download("ai-irai.txt", new Blob([prompt()], { type: "text/plain" })); $("#copied").textContent = "コピーできなかったので、ファイルに保存しました。"; }
-};
 $("#save").addEventListener("click", async (e) => {
   const kind = e.target.closest("button")?.dataset.kind;
   if (!kind) return;

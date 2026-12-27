@@ -3,27 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shinbun — 書くそばから新聞になる</title>
-<meta name="description" content="記事を書くと、日本の新聞の紙面がその場で組み上がります。ブラウザーの中だけで動きます。">
+<title>Shinbun デモ — 記事を日本の新聞に組むツール</title>
+<meta name="description" content="記事を渡すと日本の新聞の紙面に組んでPDFにするツール「Shinbun」のデモです。ブラウザーの中だけで動きます。">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4'/><text x='16' y='24' font-size='21' fill='white' text-anchor='middle' font-family='serif' font-weight='bold'>新</text></svg>">
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-view="write">
 <header>
-  <h1>Shinbun</h1>
+  <h1>Shinbun <small>デモ</small></h1>
   <nav>
     <button type="button" id="blank">白紙</button>
     <button type="button" id="sample">見本</button>
-    <button type="button" id="ai">AIに書いてもらう</button>
     <button type="button" id="open">原稿を開く</button>
   </nav>
-  <details class="menu" id="save"><summary class="main">保存</summary><div>
+  <details class="menu" id="save"><summary>保存</summary><div>
     <button type="button" data-kind="pdf"><b>PDF</b>そのまま印刷、共有</button>
     <button type="button" data-kind="a4"><b>A4に分割</b>家で刷って貼り合わせる</button>
     <button type="button" data-kind="booklet"><b>冊子</b>両面に刷って折る</button>
     <button type="button" data-kind="jpg"><b>画像</b>SNSなどに載せる</button>
     <button type="button" data-kind="md"><b>原稿</b>あとで続きを書く</button></div></details>
+  <a class="main" href="https://github.com/sas-news/shinbun">GitHubで見る</a>
 </header>
+<div id="intro">
+  <p><b>Shinbunは、記事を渡すと日本の新聞の紙面に組んでPDFにするツールです。</b><span>ここでは、その組版をブラウザーで試せます。ツール本体は、パソコンのコマンドやAIエージェントから使えます。</span></p>
+  <p><a href="https://github.com/sas-news/shinbun#導入">導入のしかた</a><a href="https://github.com/sas-news/shinbun/blob/main/src/shinbun/guide.md">紙面づくりの手引き</a><a href="https://github.com/sas-news/shinbun#aiエージェントから使う">AIエージェントから使う</a></p>
+</div>
 <main>
   <form id="form" autocomplete="off" aria-label="記事を書く">
     <p id="total"></p>
@@ -61,19 +65,11 @@
 
 <dialog id="open-dialog"><form method="dialog">
   <h2>原稿を開く</h2>
-  <p>Markdownの原稿を選ぶか、AIの返事を貼り付けてください。今の入力は置き換わります。</p>
+  <p>Markdownの原稿を選ぶか、貼り付けてください。今の入力は置き換わります。書式は<a href="https://github.com/sas-news/shinbun/blob/main/docs/manuscript.md">原稿の書き方</a>にあります。</p>
   <input type="file" id="file" accept=".md,.txt,text/markdown,text/plain" aria-label="原稿ファイル">
   <textarea id="paste" rows="10" aria-label="原稿の貼り付け" placeholder="# [トップ] 見出し"></textarea>
   <p class="bad" id="open-error" role="alert"></p>
   <div class="bar"><button type="button" class="main" id="open-go">読み込む</button><button>やめる</button></div>
-</form></dialog>
-
-<dialog id="ai-dialog"><form method="dialog">
-  <h2>AIに書いてもらう</h2>
-  <ol><li>載せたい話題か材料を書きます。</li><li>頼み方をコピーし、お使いのAIに貼り付けます。</li><li>返ってきた原稿を「読み込みへ進む」から貼り付けます。</li></ol>
-  <label>話題や材料<textarea id="topic" rows="4" placeholder="例: 町内会の夏祭り。8月2日、来場者は約300人、雨で花火は中止"></textarea></label>
-  <div class="bar"><button type="button" class="main" id="copy">頼み方をコピー</button><button type="button" id="to-open">読み込みへ進む</button><button>閉じる</button></div>
-  <p id="copied" role="status"></p>
 </form></dialog>
 
 <template id="article"><li class="item">
