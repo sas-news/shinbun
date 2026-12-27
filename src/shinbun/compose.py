@@ -1,11 +1,12 @@
 """原稿 → 面ごとの割り付け → PDF。"""
 from __future__ import annotations
 import math
+import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from PIL import Image, ImageOps
-from . import furniture as fu, guide
+from . import furniture as fu, guide, ink
 from .ink import Font, Ink, find_font
 from .layout import Item, Place, Solver
 from .model import Article, Config, Edition, PageSpec, Table, load_ads
@@ -28,6 +29,37 @@ class Fixed:
     data: object = None
 
 
+class Unfinished(Exception):
+    """決めた時間の中で、割り付けの案を比べ終えられなかった。"""
+
+
+class Memo:
+    """書きながら何度も組み直すときに、前に求めた割り付けを使い回す。
+
+    割り付けは見出しと行数で決まるので、行数の変わらない直しでは探索がいらない。
+    draftなら、案を比べずに前回と同じ形で素早く組む。そうでなければ、結果はMemoを使わないときと同じになる。
+    """
+
+    def __init__(self, size: int = 400):
+        self.size, self.found, self.shape = size, {}, {}
+        self.draft, self.until, self.settled = False, None, True
+
+    def start(self, draft: bool = False, seconds: float | None = None):
+        self.draft, self.settled = draft, True
+        self.until = time.monotonic() + seconds if seconds else None
+
+    def solve(self, key, make):
+        if key in self.found:
+            self.found[key] = self.found.pop(key)      # 使ったものほど長く残す
+            return self.found[key]
+        if self.until and time.monotonic() > self.until:
+            raise Unfinished
+        while len(self.found) >= self.size:
+            self.found.pop(next(iter(self.found)))
+        self.found[key] = make()
+        return self.found[key]
+
+
 @dataclass
 class Page:
     no: int
@@ -40,13 +72,18 @@ class Page:
     fixed: list
 
 
+@lru_cache(maxsize=None)
+def _font(path: str, embed: bool) -> Font:
+    return Font(path)
+
+
 def load_fonts(cfg: Config) -> dict[str, Font]:
     names = {"mincho": cfg.body_font, **FONTS}
     path = {k: find_font(v, cfg.font_dir) for k, v in names.items()}
     miss = sorted({names[k] for k, v in path.items() if not v})
     if miss:
         raise FileNotFoundError(f"書体がありません: {', '.join(miss)}。`shinbun fonts` で取得できます")
-    return {k: Font(v) for k, v in path.items()}
+    return {k: _font(v, bool(ink._libs)) for k, v in path.items()}
 
 
 @lru_cache(maxsize=None)
@@ -149,7 +186,7 @@ def _front_fixed(ed: Edition, cfg: Config, cols: list[Article]) -> tuple[list[Fi
     return out, done
 
 
-def _solve_page(no, name, st, left, ed, cfg, base, seed) -> tuple[Page, list[Article]]:
+def _solve_page(no, name, st, left, ed, cfg, base, seed, memo) -> tuple[Page, list[Article]]:
     """1つの面を組み、(面, 残った記事) を返す。"""
     pc = _page_cfg(cfg, st)
     W, R, front = pc.lines, pc.rows, no == 1
@@ -184,6 +221,9 @@ def _solve_page(no, name, st, left, ed, cfg, base, seed) -> tuple[Page, list[Art
         opts = sorted({max(st.min_ads, min(R - 2, t + d)) for d in (-1, 0, 1)})
     fits = not front and need <= (R - st.min_ads) * W * 1.02      # 残り全部がこの面に入りそうか
 
+    sig = memo and repr([(i.art.kind, i.art.priority, i.art.headline, i.art.subheads, i.aspect,
+                          [(len(a), len(b)) for a, b in i.body.alts]) for i in items] + [pc, seed, fits])
+
     def attempt(plan_):
         ad, scale, bonus = plan_
         sty = replace(st, head_scale=st.head_scale * scale, photo_bonus=st.photo_bonus + bonus)
@@ -207,17 +247,27 @@ def _solve_page(no, name, st, left, ed, cfg, base, seed) -> tuple[Page, list[Art
                     return None                    # 部品どうしが重なる
         if any(0 < l - q < 6 or l < q for q, l in zip(p0, lim)):
             return None
-        s = Solver(items, pc, r, p0, lim, [(f.a, f.k, f.s, f.e) for f in fx], sty, seed, last=fits).solve()
-        return s and (s[0] + 6 * abs(ad - 2) + 30 * (scale - 1) + 4 * bonus, s, r, fx)
+        blocks = [(f.a, f.k, f.s, f.e) for f in fx]
+        find = lambda: Solver(items, pc, r, p0, lim, blocks, sty, seed, last=fits).solve()
+        s = memo.solve((sig, r, *p0, *lim, *blocks, repr(sty)), find) if memo else find()
+        return s and (s[0] + 6 * abs(ad - 2) + 30 * (scale - 1) + 4 * bonus, s, r, fx, plan_)
     # 端数は小広告で埋める前に、見出しと写真の大きさで吸収する
     flex = [(1.0, 0), (1.12, 0), (1.25, 0)] + ([(1.0, 1), (1.12, 1)] if any(i.aspect for i in items) else [])
-    done_ = [x for x in (attempt((ad, *f)) for ad in opts for f in flex) if x]
+    plans = [(ad, *f) for ad in opts for f in flex]
+    done_ = []
+    if memo and memo.draft:                        # 前回の形、だめなら組める形を1つだけ使う
+        was = memo.shape.get(no)
+        done_ = [next((x for x in map(attempt, sorted(plans, key=lambda q: q != was)) if x), None)]
+        done_, memo.settled = [x for x in done_ if x], False
+    done_ = done_ or [x for x in map(attempt, plans) if x]
     if not done_:
         done_ = [x for x in (attempt((ad, 1.0, 0)) for ad in range(st.min_ads, R - 1) if ad not in opts) if x]
     if not done_:
         who = f"「{arts[0].headline}」を" if arts else ""
         raise ValueError(f"{who}{no}面({name})に置けません。見出しを短くするか、本文を段落に分けてください")
-    _, sol, r, fx = min(done_, key=lambda x: x[0])
+    _, sol, r, fx, shape = min(done_, key=lambda x: x[0])
+    if memo:
+        memo.shape[no] = shape
     rest = []
     for i, it in enumerate(items):
         if i not in sol[2]:
@@ -227,7 +277,7 @@ def _solve_page(no, name, st, left, ed, cfg, base, seed) -> tuple[Page, list[Art
     return Page(no, name, st, pc, items, sol[3], r, fx), rest
 
 
-def plan(ed: Edition, cfg: Config, base: Path, seed: int = 0) -> list[Page]:
+def plan(ed: Edition, cfg: Config, base: Path, seed: int = 0, memo: Memo | None = None) -> list[Page]:
     secs = section_table(cfg.sections)
     ed._base = base
     presets = {q.name: q.preset or q.name for q in ed.pages}
@@ -251,7 +301,7 @@ def plan(ed: Edition, cfg: Config, base: Path, seed: int = 0) -> list[Page]:
     if ed.tv and "テレビ" not in map(lambda n: presets.get(n, n), order):
         order.append("テレビ")
 
-    page, rest = _solve_page(1, "1面", secs["1面"], front, ed, cfg, base, seed)
+    page, rest = _solve_page(1, "1面", secs["1面"], front, ed, cfg, base, seed, memo)
     pages = [page]
     if rest:                                       # 1面に入らなかった記事は総合面へ
         groups["総合"] = rest + groups.get("総合", [])
@@ -274,7 +324,7 @@ def plan(ed: Edition, cfg: Config, base: Path, seed: int = 0) -> list[Page]:
             if len(pages) >= cfg.max_pages:
                 raise ValueError(f"{cfg.max_pages}面に収まりません。max_pages を増やすか記事を減らしてください")
             pg, left = _solve_page(len(pages) + 1, n, st, left, ed if first else ed.model_copy(update={"tables": [], "comic": None}),
-                                   cfg, base, seed)
+                                   cfg, base, seed, memo)
             pages.append(pg)
             first = False
     return pages
@@ -566,7 +616,30 @@ class Painter:
         k.page()
 
 
-def build(ed: Edition, cfg: Config, base: Path, out: Path | None, seed: int = 0) -> dict:
+def _areas(pages: list[Page]) -> list[dict]:
+    """記事ごとの場所。段ごとの四角を、紙面の幅と高さに対する割合で表す。題字のまわりはidが空。"""
+    out = []
+    for pg in pages:
+        c = pg.cfg
+        x0 = (c.page_w - c.lines * c.line_pitch) / 2
+
+        def add(id_, a, s, ends):
+            out.append({"id": id_, "page": pg.no, "rects": [
+                [round(v, 4) for v in ((x0 + (c.lines - e) * c.line_pitch) / c.page_w, (c.top + (a + d) * c.row_pitch) / c.page_h,
+                                       (e - s) * c.line_pitch / c.page_w, c.row_pitch / c.page_h)] for d, e in enumerate(ends)]})
+        for q in pg.places:
+            if q.art >= 0:
+                add(pg.items[q.art].art.id, q.a, q.s, q.ends)
+        for f in pg.fixed:
+            if f.kind in ("column", "editorial"):
+                add(f.data[0].id, f.a, f.s, [f.e] * f.k)
+            elif f.kind in ("masthead", "side"):
+                add("", f.a, f.s, [f.e] * f.k)
+    return out
+
+
+def build(ed: Edition, cfg: Config, base: Path, out: Path | None, seed: int = 0,
+          memo: Memo | None = None, areas: bool = False) -> dict:
     """組んで結果を返す。outがNoneなら割り付けだけ(字数確認用)。"""
     for a in ed.articles:
         if a.photo and not (base / a.photo.path).exists():
@@ -577,9 +650,11 @@ def build(ed: Edition, cfg: Config, base: Path, out: Path | None, seed: int = 0)
     if ed.comic and not (base / ed.comic.path).exists():
         raise FileNotFoundError(f"漫画の画像がありません: {base / ed.comic.path}")
     ed = ed.model_copy(deep=True)
-    pages = plan(ed, cfg, base, seed)
+    pages = plan(ed, cfg, base, seed, memo)
     rep = {"pages": len(pages), "sections": [p.name for p in pages], "articles": [], "warnings": []}
     rep["ready"], rep["advice"] = guide.review(pages, cfg)
+    if areas:
+        rep["areas"] = _areas(pages)
     for pg in pages:
         for q in pg.places:
             if q.art >= 0:

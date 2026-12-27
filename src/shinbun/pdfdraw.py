@@ -6,8 +6,10 @@ from __future__ import annotations
 import io
 import math
 import zlib
+from functools import cached_property, lru_cache
 from PIL import Image, ImageChops
 
+_KEPT = {}          # 描いた結果の控え
 LINE_JOIN_ROUND = 1
 FORMAT_A8 = 2
 
@@ -66,10 +68,7 @@ class ImageSurface:
     def __init__(self, im):
         self.im = im
 
-    @classmethod
-    def create_from_png(cls, f):
-        return cls(Image.open(f).convert("RGB"))
-
+    @cached_property
     def body(self) -> bytes:
         im, w, h = self.im, *self.im.size
         r, g, b = im.split()
@@ -194,6 +193,20 @@ class Context:
         self._set("j", f"{self.join} j")
         self._emit("S")
 
+    def keep(self, key, draw):
+        """描いた結果を控え、次に同じものを同じ場所へ描くときはそのまま書き出す。"""
+        key = (key, self.m, self.s.h)
+        if key not in _KEPT:
+            if len(_KEPT) >= 32:
+                _KEPT.clear()
+            at, sent, self.sent = len(self.s.ops), self.sent, {}
+            self.s.ops.append("q")
+            draw()
+            self.s.ops.append("Q")
+            _KEPT[key], self.sent = "\n".join(self.s.ops[at:]), sent
+            del self.s.ops[at:]
+        self.s.ops.append(_KEPT[key])
+
     def clip(self): self._emit("W n")
 
     def paint(self):
@@ -203,7 +216,7 @@ class Context:
             return
         im = self.src
         w, h = im.im.size
-        name = self.s.form(("image", len(self.s.objs)), im.body)
+        name = self.s.form(im, lambda: im.body)
         a, b, c, d, e, f = self.m
         x, y = self._p(0, h)
         self.s.ops.append(f"q {_n(a * w, -b * w, -c * h, d * h, x, y)} cm {name} Do Q")
@@ -215,14 +228,15 @@ class Context:
         for g, x, y in gs:
             if not font.outline(g):
                 continue
-            name = self.s.form((id(font), g), lambda: _glyph(font.outline(g)))
+            name = self.s.form((font, g), lambda: _glyph(font, g))
             px, py = self._p(x, y)
             self.s.ops.append(f"q {a * w / 1000:.6f} {-b * w / 1000:.6f} "
                               f"{-c * h / 1000:.6f} {d * h / 1000:.6f} {_n(px, py)} cm {name} Do Q")
 
 
-def _glyph(ops) -> bytes:
+@lru_cache(maxsize=None)
+def _glyph(font, g) -> bytes:
     out = []
-    for op, *v in ops:
+    for op, *v in font.outline(g):
         out.append(" ".join(str(round(x * 1000)) for x in v) + " " + {"m": "m", "l": "l", "c": "c", "z": "h"}[op])
     return _stream("/Type/XObject/Subtype/Form/BBox[-2000 -2000 4000 3000]", ("\n".join(out) + " f").encode())

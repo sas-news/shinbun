@@ -238,8 +238,13 @@ class Ink:
             self.c.set_line_width(line)
             self.c.stroke()
 
-    def pattern(self, x, y, w, h, kind="asanoha", ink=0.55, step=3.2):
+    def pattern(self, *a, **k):
         """地紋。題字や見出しの背景に敷く。"""
+        if hasattr(self.c, "keep"):                  # 線が多いので、同じ地紋は描いた結果を使い回す
+            return self.c.keep(("pattern", *a, *sorted(k.items())), lambda: self._pattern(*a, **k))
+        self._pattern(*a, **k)
+
+    def _pattern(self, x, y, w, h, kind="asanoha", ink=0.55, step=3.2):
         import math
         c = self.c
         c.save()
@@ -306,20 +311,8 @@ class Ink:
         c.restore()
 
     def image(self, path: Path, x, y, w, h, color=False, contain=False, border=True, stretch=False):
-        im = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
-        bg = Image.new("RGBA", im.size, "white")
-        im = Image.alpha_composite(bg, im).convert("RGB")
         px = (max(1, round(w / 25.4 * 300)), max(1, round(h / 25.4 * 300)))
-        if stretch:                                  # 呼び出し側で比率を合わせてある
-            im = im.resize(px, Image.LANCZOS)
-        else:
-            im = ImageOps.pad(im, px, color="white") if contain else ImageOps.fit(im, px, centering=(.5, .4))
-        if not color:
-            im = ImageOps.autocontrast(im.convert("L"), cutoff=0.5)
-        buf = io.BytesIO()
-        im.convert("RGB").save(buf, "PNG")
-        buf.seek(0)
-        s = cairo.ImageSurface.create_from_png(buf)
+        s = _picture(str(path), path.stat().st_mtime_ns, px, color, contain, stretch)
         self.c.save()
         self.c.translate(x, y)
         self.c.scale(w / px[0], h / px[1])
@@ -328,3 +321,24 @@ class Ink:
         self.c.restore()
         if border:
             self.rect(x, y, w, h, 0.08)
+
+
+@lru_cache(maxsize=24)
+def _picture(path: str, stamp: int, px, color, contain, stretch):
+    """刷る大きさに直した画像。stampは、同じ名前で中身が変わったときに作り直すためのもの。"""
+    im = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
+    bg = Image.new("RGBA", im.size, "white")
+    im = Image.alpha_composite(bg, im).convert("RGB")
+    if stretch:                                  # 呼び出し側で比率を合わせてある
+        im = im.resize(px, Image.LANCZOS)
+    else:
+        im = ImageOps.pad(im, px, color="white") if contain else ImageOps.fit(im, px, centering=(.5, .4))
+    if not color:
+        im = ImageOps.autocontrast(im.convert("L"), cutoff=0.5)
+    im = im.convert("RGB")
+    if hasattr(cairo.ImageSurface, "body"):           # 自前の描画は、画像をそのまま受け取れる
+        return cairo.ImageSurface(im)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    buf.seek(0)
+    return cairo.ImageSurface.create_from_png(buf)

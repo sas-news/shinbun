@@ -63,7 +63,7 @@ def sample(to: Path):
     cfg = load_config()
     pdf = to / "sample.pdf"
     build(make_edition(d), cfg, to, pdf)
-    Path(to_images(pdf, 100, "jpg", cfg)[0]).rename(to / "sample-page.jpg")
+    Path(to_images(pdf, 110, "jpg", cfg)[0]).rename(to / "sample-page.jpg")
     pdf.unlink()
 
 

@@ -54,7 +54,7 @@ def spec(cfg: Config) -> dict:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="shinbun", description="記事を渡すと日本の新聞のPDFを作る")
+    ap = argparse.ArgumentParser(prog="shinbun", description="Shinbun: 記事を渡すと日本の新聞のPDFを作る")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):

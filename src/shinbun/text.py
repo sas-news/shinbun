@@ -1,6 +1,7 @@
 """文字列を縦組みの「字」に分け、禁則と詰めを効かせて行にする。"""
 from __future__ import annotations
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 
 NO_START = set("、。，．」』）】〕〉》・：；？！ー々ゝゞぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ％")
@@ -148,6 +149,7 @@ class Body:
         return out
 
 
+@lru_cache(maxsize=512)
 def make_body(text: str, n: int, digits: str) -> Body:
     alts = []
     for p in re.split(r"\n+", text.strip()):

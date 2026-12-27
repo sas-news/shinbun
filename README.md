@@ -1,12 +1,12 @@
-# shinbun
+# Shinbun
 
 記事を渡すと、日本の新聞の紙面に組んでPDFにするツールです。
+
+**[ブラウザーで試す](https://sas-news.github.io/shinbun/)**: 何も入れずに使えます。書くそばから紙面が組み上がり、原稿と写真はどこにも送信されません。
 
 ![1面、スポーツ面、社会面の作例](docs/images/pages.png)
 
 記事の配置、見出しの大きさ、罫線、写真の寸法、余白を埋める広告まで自動で決まります。人やAIエージェントが用意するのは、見出しと本文だけです。
-
-*Turn plain articles into a Japanese newspaper PDF, with automatic vertical layout. CLI and MCP server included.*
 
 ## できること
 

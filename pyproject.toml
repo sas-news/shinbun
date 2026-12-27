@@ -1,7 +1,7 @@
 [project]
 name = "shinbun"
 version = "0.1.0"
-description = "記事を渡すと日本の新聞のPDFになる組版ツール"
+description = "Shinbun: 記事を渡すと日本の新聞のPDFになる組版ツール"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

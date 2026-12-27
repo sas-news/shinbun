@@ -1,6 +1,6 @@
 # 開発の手引き
 
-原稿を新聞のPDFに組むPythonのツール。CLIとMCPは同じ処理を呼ぶ薄い入口。
+Shinbunは、原稿を新聞のPDFに組むPythonのツール。CLIとMCPは同じ処理を呼ぶ薄い入口。
 
 ## 確かめ方
 
@@ -41,10 +41,11 @@ uv run --with fonttools python web/build.py
 python3 -m http.server 8123 --directory out/site
 ```
 
-画面は `index.html` と `app.js`、組版は `worker.js` から `bridge.py` を通して呼ぶ。原稿と写真を外へ送らない。
+画面は `index.html` と `app.js`、組版は `worker.js` から `bridge.py` を通して呼ぶ。書くたびに `compose.Memo` で割り付けを使い回して素早く組み(draft)、手が止まったら案を比べて仕上げる。仕上がりは、Memoを使わないときと同じ紙面にする。原稿と写真を外へ送らない。
 
 ## 約束ごと
 
+- 名前の表記は「Shinbun」。コマンド、パッケージ、URLは小文字の `shinbun`。
 - 紙面は「段×行×字」のマス目で考える。寸法の単位はmmで、値は `Config` に置く。
 - 本文を無断で削らない。何かを省いたら、報告の `warnings` に出す。
 - 同じ原稿と設定からは、同じ紙面を作る。

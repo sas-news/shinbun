@@ -2,9 +2,11 @@ const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const KEY = "shinbun-draft";
 const KIND = { トップ: ["news", 1], 準トップ: ["news", 2], 記事: ["news", 3], 短信: ["news", 4], 囲み: ["box", 3], コラム: ["column", 3], 社説: ["editorial", 3] };
-const photos = new WeakMap(); // 記事の欄 → { name, blob }
+const BLANK = "□"; // まだ書いていない所の印
+const photos = new WeakMap(); // 記事の欄 → { name, file }
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const info = await fetch("info.json").then((r) => r.json());
-let variant = 0, serial = 0, report = null, busy = false;
+let serial = 0;
 
 // --- 組版の作業場とのやりとり ---
 let worker, calls = new Map();
@@ -12,13 +14,13 @@ function call(op, args = {}, transfer = []) {
   if (!worker) {
     worker = new Worker("worker.js", { type: "module" });
     worker.onmessage = ({ data }) => {
-      if (data.type === "progress") return showProgress(data.text, data.step, data.total);
+      if (data.type === "progress") return data.step < data.total && status("load", `${data.text}(${data.step + 1}/${data.total})`);
       const c = calls.get(data.id);
       calls.delete(data.id);
       data.error === undefined ? c.ok(data.result) : c.ng(new Error(data.error));
     };
     worker.onerror = () => {
-      for (const c of calls.values()) c.ng(new Error("組版の準備ができませんでした。通信を確かめて、もう一度押してください。"));
+      for (const c of calls.values()) c.ng(new Error("組版の準備ができませんでした。通信を確かめて、ページを読み込み直してください。"));
       calls.clear();
       worker.terminate();
       worker = null;
@@ -28,9 +30,103 @@ function call(op, args = {}, transfer = []) {
   return new Promise((ok, ng) => { calls.set(id, { ok, ng }); worker.postMessage({ id, op, args }, transfer); });
 }
 
+// --- 書いたものを紙面へ ---
+// 書くたびに素早く組み(draft)、手が止まったら案を比べて仕上げる。
+let rev = 0, drawn = -1, done = -1, touched = 0, variant = 0, running = null, report = null;
+function touch({ rough = true, now = false } = {}) {
+  rev++;
+  if (!rough) drawn = rev;
+  touched = now ? 0 : Date.now();
+  running ??= loop().finally(() => (running = null));
+}
+async function loop() {
+  while (done !== rev) {
+    const at = rev, draft = drawn !== rev;
+    if (!draft) {
+      const rest = touched + 900 - Date.now();
+      if (rest > 0) { await wait(Math.min(rest, 100)); continue; }
+    }
+    status(draft ? "busy" : "finish", draft ? "反映しています" : "仕上げています");
+    try {
+      const rep = await call("render", { edition: manuscript(), option: { paper: $("#size").value, color: $("#color").checked, ads: $("#ads").checked, variant, draft } });
+      if (rep.later) continue;
+      if (rep.images.length || rep.same) await show(rep);
+      showError();
+      drawn = at;
+      if (!draft) done = at;
+    } catch (e) {
+      showError(e.message);
+      drawn = done = at; // 直してもらうまで、前の紙面を残す
+    }
+  }
+  status("ok", "反映しました");
+}
+/** 仕上げまで終わるのを待つ。 */
+async function settle() {
+  touched = 0;
+  while (running) await running;
+}
+
+function status(kind, text) {
+  $("#status").className = kind;
+  $("#status span").textContent = text;
+}
+function showError(m) {
+  $("#error").hidden = !m;
+  $("#error").textContent = m ?? "";
+}
+
+async function show(rep) {
+  report = rep;
+  const old = $$("#pages figure");
+  const next = await Promise.all(rep.sections.map(async (name, i) => {
+    if (rep.same && old[i]) return old[i];
+    const img = Object.assign(new Image(), { src: URL.createObjectURL(new Blob([rep.images[i]], { type: "image/jpeg" })), alt: `${i + 1}ページ(${name})` });
+    await img.decode(); // 読み終えてから入れ替え、ちらつきを防ぐ
+    const f = document.createElement("figure");
+    f.append(img);
+    return f;
+  }));
+  next.forEach((f, i) => {
+    $$("button", f).forEach((b) => b.remove());
+    for (const a of rep.areas.filter((x) => x.page === i + 1)) {
+      const li = a.id && document.getElementById(a.id.replace(/\+/g, ""));
+      a.rects.forEach(([x, y, w, h], n) => {
+        const b = Object.assign(document.createElement("button"), { type: "button", tabIndex: n || i ? -1 : 0, title: "押すと直せます" });
+        b.setAttribute("aria-label", a.id ? `「${li ? name(li) : ""}」を直す` : "題字と天気を直す");
+        b.dataset.of = li ? li.id : "about";
+        Object.assign(b.style, { left: x * 100 + "%", top: y * 100 + "%", width: w * 100 + "%", height: h * 100 + "%" });
+        f.append(b);
+      });
+    }
+  });
+  const gone = rep.same ? [] : old.map((f) => $("img", f).src);
+  if (!rep.same || old.length !== next.length) $("#pages").replaceChildren(...next);
+  gone.forEach((u) => u.startsWith("blob:") && URL.revokeObjectURL(u));
+  mark();
+  const tips = [...rep.advice.filter((t) => !t.includes(BLANK)), ...rep.warnings.filter((w) => !w.includes("見本広告"))];
+  if (unwritten()) tips.unshift(`${BLANK}は、まだ書いていない所です。使わない記事は削除してください`);
+  $("#advice").hidden = !tips.length;
+  $("#advice summary").textContent = `${rep.ready ? "さらに良くするには" : "新聞らしくするには"}(${tips.length}件)`;
+  $("#advice ul").replaceChildren(...tips.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+}
+
+/** 開いている記事が紙面のどこにあるかを、色で示す。 */
+function mark() {
+  const id = $(".item.open")?.id;
+  $$("#pages button").forEach((b) => b.classList.toggle("on", b.dataset.of === id));
+}
+function toArea() {
+  const b = $("#pages button.on");
+  if (b && document.body.classList.contains("zoom")) b.scrollIntoView({ block: "start", inline: "center", behavior: "smooth" });
+}
+
 // --- 入力欄 ---
 const field = (li, k) => $(`[data-k=${k}]`, li);
 const size = (li) => field(li, "body").value.replace(/\s/g, "").length;
+const name = (li) => field(li, "headline").value.trim();
+const used = (li) => name(li) || size(li);
+const unwritten = () => { const all = $$("#articles > li"); return !all.length || all.some((li) => !name(li) || !size(li)); };
 
 function target(li) {
   const kind = field(li, "kind").value, front = !field(li, "section").value;
@@ -46,31 +142,66 @@ function refresh() {
   let front = 0;
   for (const li of $$("#articles > li")) {
     const n = size(li), [lo, hi] = target(li), p = $(".length", li);
-    p.textContent = `${n}字(目安 ${lo}〜${hi}字)`;
-    p.className = "length" + (n >= lo * 0.9 && n <= hi * 1.15 ? " ok" : n && n < lo * 0.7 ? " short" : "");
+    const state = n >= lo * 0.9 && n <= hi * 1.15 ? " ok" : n && n < lo * 0.7 ? " short" : "";
+    $(".tag", li).textContent = field(li, "kind").value;
+    $(".name", li).textContent = name(li) || "見出しなし";
+    $(".name", li).classList.toggle("none", !name(li));
+    p.textContent = `${n}字`;
+    p.className = "length" + state;
+    $(".hint", li).textContent = n < lo * 0.9 ? `${n}字。目安は${lo}〜${hi}字なので、あと${lo - n}字ほど` : n > hi * 1.15 ? `${n}字。目安の${lo}〜${hi}字より長めです` : `${n}字。ちょうどよい長さです`;
+    $(".hint", li).className = "hint" + state;
     if (!field(li, "section").value) front += n;
   }
   const [lo, hi] = info.lengths.front_page_total_chars;
-  $("#total").textContent = `1面の合計 ${front}字(目安 ${lo}〜${hi}字)`;
+  $("#total").textContent = `1面は合計${front}字(目安 ${lo}〜${hi}字)`;
+  $("#about .name").textContent = $("#paper").value || "日日新聞";
 }
 
-/** 書きかけをこのブラウザーに残す。写真は残らない。 */
+/** 書きかけをこのブラウザーに残し、紙面へ反映する。写真は残らない。 */
 function edited() {
   refresh();
   try { localStorage.setItem(KEY, JSON.stringify(collect())); } catch { /* 保存できない設定でも、入力は続けられる */ }
+  touch();
 }
 
-function setPhoto(li, photo) {
+/** 1つだけ開き、ほかは畳む。 */
+function openItem(item, focus) {
+  for (const x of $$(".item")) {
+    const on = x === item;
+    x.classList.toggle("open", on);
+    $(".edit", x).hidden = !on;
+    $(".row", x).setAttribute("aria-expanded", on);
+  }
+  mark();
+  if (!item) return;
+  if (focus) {
+    document.body.dataset.view = "write";
+    const k = item.id === "about" ? $("#paper") : field(item, name(item) ? "body" : "headline");
+    k.focus({ preventScroll: true });
+  } else toArea();
+  item.scrollIntoView({ block: "nearest" });
+}
+
+async function setPhoto(li, file) {
   const img = $(".photo img", li);
-  if (img.src) URL.revokeObjectURL(img.src);
-  photo ? photos.set(li, photo) : photos.delete(li);
-  img.hidden = $(".caption", li).hidden = $("[data-do=unphoto]", li).hidden = !photo;
-  photo ? (img.src = URL.createObjectURL(photo.blob)) : img.removeAttribute("src");
-  $(".file", li).firstChild.data = photo ? "写真を替える" : "写真を選ぶ";
+  let p = null;
+  if (file) {
+    const data = await jpeg(file);
+    p = { name: file.name, file: `photo${++serial}.jpg` };
+    img.src = URL.createObjectURL(new Blob([data]));
+    call("photo", { name: p.file, data }, [data]).catch(() => {}); // 準備に失敗したときは、紙面を組む側で知らせる
+  } else if (img.src) {
+    URL.revokeObjectURL(img.src);
+    img.removeAttribute("src");
+  }
+  p ? photos.set(li, p) : photos.delete(li);
+  img.hidden = $(".caption", li).hidden = $("[data-do=unphoto]", li).hidden = !p;
+  $(".file", li).firstChild.data = p ? "写真を替える" : "写真を選ぶ";
 }
 
 function addArticle(a = {}) {
   const li = $("#article").content.firstElementChild.cloneNode(true);
+  li.id = `a${++serial}`;
   $("#articles").append(li);
   const sec = field(li, "section");
   sec.add(new Option("1面", ""));
@@ -106,7 +237,7 @@ function fill(ed) {
   $("#weather").replaceChildren();
   for (let i = 0; i < 4; i++) weatherRow(ed.weather?.[i]);
   $("#articles").replaceChildren();
-  const list = (ed.articles ?? []).map(addArticle);
+  const list = (ed.articles ?? []).map((a) => addArticle(a));
   variant = 0;
   refresh();
   return list;
@@ -121,7 +252,7 @@ function collect() {
     articles: $$("#articles > li").map((li) => {
       const [kind, priority] = KIND[field(li, "kind").value];
       return {
-        kind, priority, section: field(li, "section").value || (kind === "editorial" ? "オピニオン" : null),
+        id: li.id, kind, priority, section: field(li, "section").value || (kind === "editorial" ? "オピニオン" : null),
         headline: field(li, "headline").value.trim(), body: field(li, "body").value.trim(),
         subheads: field(li, "sub").value.split(/[/／]/).map((s) => s.trim()).filter(Boolean),
       };
@@ -132,28 +263,29 @@ function collect() {
   return ed;
 }
 
+/** 紙面に組む形。書いていない所は、目安の長さまで印で埋めて骨組みを見せる。
+    書いている最中の短い本文も同じように埋め、文字を足すたびに割り付けが跳ねるのを防ぐ。 */
+function manuscript() {
+  const ed = collect();
+  $$("#articles > li").forEach((li, i) => {
+    const a = ed.articles[i], p = photos.get(li), [lo, hi] = target(li), n = size(li);
+    if (p) a.photo = { path: p.file, caption: field(li, "caption").value.trim() };
+    a.headline ||= BLANK.repeat(8);
+    if (!n || (n < lo * 0.7 && document.activeElement === field(li, "body"))) a.body += BLANK.repeat(Math.round((lo + hi) / 2) - n);
+  });
+  if (!ed.articles.length) ed.articles = [{ headline: BLANK.repeat(8), body: BLANK.repeat(600), priority: 1 }];
+  return ed;
+}
+
 async function loadSample() {
   try { localStorage.removeItem(KEY); } catch { /* 使えない設定なら何もない */ }
   const ed = await fetch("sample/sample.json").then((r) => r.json());
   const list = fill(ed);
+  openItem(list[0]);
   await Promise.all(ed.articles.map(async (a, i) => {
-    if (a.photo) setPhoto(list[i], { name: a.photo.path, blob: await fetch("sample/" + a.photo.path).then((r) => r.blob()) });
+    if (a.photo) await setPhoto(list[i], Object.assign(await fetch("sample/" + a.photo.path).then((r) => r.blob()), { name: a.photo.path }));
   }));
-}
-
-// --- 組む ---
-function showProgress(text, step, total) {
-  $("#progress").hidden = false;
-  const bar = $("#progress progress");
-  step === undefined || step === total ? bar.removeAttribute("value") : (bar.value = step);
-  $("#progress p").textContent = text;
-}
-function showError(m) { $("#error").hidden = !m; $("#error").textContent = m ?? ""; }
-function setBusy(on) {
-  busy = on;
-  document.body.classList.toggle("busy", on);
-  for (const b of $$("#render, #variant, #downloads button")) b.disabled = on;
-  if (!on) $("#progress").hidden = true;
+  touch({ rough: false, now: true });
 }
 
 async function jpeg(blob) {
@@ -166,63 +298,6 @@ async function jpeg(blob) {
   g.fillRect(0, 0, c.width, c.height);
   g.drawImage(im, 0, 0, c.width, c.height);
   return (await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.93))).arrayBuffer();
-}
-
-async function render() {
-  if (busy) return;
-  showError();
-  if (innerWidth <= 860) $("#result").scrollIntoView({ behavior: "smooth" });
-  const rows = $$("#articles > li"), all = collect(), ed = { ...all, articles: [] }, files = [];
-  setBusy(true);
-  let timer;
-  try {
-    for (const [i, a] of all.articles.entries()) {
-      if (!a.headline && !a.body) continue; // 何も書いていない欄は飛ばす
-      if (!a.headline || !a.body) {
-        field(rows[i], a.headline ? "body" : "headline").focus();
-        throw new Error(`${i + 1}本目の記事の${a.headline ? "本文" : "見出し"}が空です。書くか、記事を削除してください。`);
-      }
-      const p = photos.get(rows[i]);
-      if (p) {
-        a.photo = { path: `photo${i}.jpg`, caption: field(rows[i], "caption").value.trim() };
-        files.push([a.photo.path, await jpeg(p.blob)]);
-      }
-      ed.articles.push(a);
-    }
-    if (!ed.articles.length) throw new Error("記事を1本以上書いてください。");
-    const t0 = Date.now();
-    showProgress("紙面を組んでいます", 0, 5);
-    timer = setInterval(() => {
-      const p = $("#progress p");
-      if (!$("#progress progress").hasAttribute("value")) p.textContent = `紙面を組んでいます(${Math.round((Date.now() - t0) / 1000)}秒)。1ページに10〜30秒かかります`;
-    }, 1000);
-    if (report) showProgress("紙面を組んでいます");
-    report = await call("render", { edition: ed, files, option: { paper: $("#size").value, color: $("#color").checked, ads: $("#ads").checked, variant } }, files.map((f) => f[1]));
-    showResult();
-  } catch (e) {
-    showError(e.message);
-  } finally {
-    clearInterval(timer);
-    setBusy(false);
-  }
-}
-
-function showResult() {
-  $$("#pages img").forEach((i) => i.src.startsWith("blob:") && URL.revokeObjectURL(i.src));
-  $("#pages").replaceChildren(...report.images.map((d, i) => {
-    const url = URL.createObjectURL(new Blob([d], { type: "image/jpeg" }));
-    const f = document.createElement("figure"), a = Object.assign(document.createElement("a"), { href: url, target: "_blank" });
-    a.append(Object.assign(new Image(), { src: url, alt: `${i + 1}ページ(${report.sections[i]})` }));
-    f.append(a, Object.assign(document.createElement("figcaption"), { textContent: `${i + 1}ページ ${report.sections[i]}(押すと大きく表示)` }));
-    return f;
-  }));
-  const tips = [...report.advice, ...report.warnings.filter((w) => !w.includes("見本広告"))];
-  $("#advice").hidden = false;
-  $("#advice").innerHTML = "<h2></h2><ul></ul>";
-  $("#advice h2").textContent = report.ready ? (tips.length ? "このまま使えます。さらに良くするなら" : "分量がそろっています。このまま使えます") : "もう少し書き足すと、新聞らしくなります";
-  $("#advice ul").append(...tips.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
-  $("#downloads").hidden = $("#variant").hidden = false;
-  $("#note").hidden = true;
 }
 
 function download(name, blob) {
@@ -295,7 +370,7 @@ async function openText(text) {
   try {
     const ed = await call("parse", { text: (m ? m[1] : text).trim() + "\n" });
     if (!ed.articles.length) throw new Error("記事が見つかりません。「# [トップ] 見出し」の形で始まっているか確かめてください。");
-    fill(ed);
+    openItem(fill(ed)[0]);
     edited();
     $("#open-dialog").close();
     $("#open-error").textContent = "";
@@ -303,37 +378,54 @@ async function openText(text) {
     $("#open-error").textContent = e.message;
   } finally {
     $("#open-go").disabled = false;
-    $("#progress").hidden = true;
   }
 }
 
 // --- 操作 ---
 $("#form").addEventListener("submit", (e) => e.preventDefault());
-$("#form").addEventListener("input", edited);
-$("#articles").addEventListener("change", (e) => {
-  if (e.target.type === "file" && e.target.files[0]) {
-    const f = e.target.files[0];
-    setPhoto(e.target.closest("li"), { name: f.name, blob: f });
-    e.target.value = "";
+$("#form").addEventListener("input", (e) => e.target.type === "file" || (e.isComposing ? refresh() : edited())); // 変換中の文字は、決まってから反映する
+$("#form").addEventListener("compositionend", edited);
+$("#form").addEventListener("focusout", (e) => { // 書き終えた短い記事は、書いた分だけで組み直す
+  const li = e.target.dataset.k === "body" && e.target.closest("li");
+  if (li && size(li) && size(li) < target(li)[0] * 0.7) touch();
+});
+$("#form").addEventListener("change", async (e) => {
+  const f = e.target.type === "file" && e.target.files[0];
+  if (!f) return;
+  try {
+    await setPhoto(e.target.closest("li"), f);
+    edited();
+  } catch (err) { showError(err.message); }
+  e.target.value = "";
+});
+$("#form").addEventListener("click", async (e) => {
+  const row = e.target.closest(".row"), act = e.target.dataset.do, li = e.target.closest("li");
+  if (row) return openItem(row.parentElement.classList.contains("open") ? null : row.parentElement);
+  if (!act) return;
+  if (act === "up") li.previousElementSibling?.before(li);
+  if (act === "down") li.nextElementSibling?.after(li);
+  if (act === "unphoto") await setPhoto(li);
+  if (act === "remove") {
+    if (used(li) && !confirm("この記事を削除しますか?")) return;
+    li.remove();
   }
   edited();
 });
-$("#articles").addEventListener("click", (e) => {
-  const act = e.target.dataset.do, li = e.target.closest("li");
-  if (act === "up") li.previousElementSibling?.before(li);
-  if (act === "down") li.nextElementSibling?.after(li);
-  if (act === "unphoto") setPhoto(li);
-  if (act === "remove" && ((!size(li) && !field(li, "headline").value) || confirm("この記事を削除しますか?"))) li.remove();
-  if (act) edited();
-});
-const written = () => $$("#articles > li").some((li) => size(li));
-const replace = () => !written() || confirm("今の入力を消して入れ替えますか?");
-$("#add").onclick = () => { field(addArticle(), "headline").focus(); refresh(); };
-$("#blank").onclick = () => replace() && fill({ articles: [{ priority: 1 }, { priority: 2 }, { priority: 3 }, { priority: 4 }, { kind: "column" }] });
-$("#sample").onclick = () => replace() && loadSample();
-$("#render").onclick = () => { variant = 0; render(); };
-$("#variant").onclick = () => { variant++; render(); };
-$("#save").onclick = () => download("genkou.md", new Blob([markdown()], { type: "text/markdown" }));
+$("#pages").addEventListener("click", (e) => e.target.dataset.of && openItem(document.getElementById(e.target.dataset.of), true));
+$("#pages").addEventListener("mouseover", (e) => $$("#pages button").forEach((b) => b.classList.toggle("over", b.dataset.of === e.target.dataset?.of)));
+$("#pages").addEventListener("mouseleave", () => $$("#pages .over").forEach((b) => b.classList.remove("over")));
+const replace = () => !$$("#articles > li").some(size) || confirm("今の入力を消して入れ替えますか?");
+$("#add").onclick = () => { const li = addArticle(); edited(); openItem(li, true); };
+$("#blank").onclick = () => {
+  if (!replace()) return;
+  openItem(fill({ articles: [{ priority: 1 }, { priority: 2 }, { priority: 2 }, { priority: 3 }, { priority: 4 }, { kind: "column" }] })[0], true);
+  edited();
+};
+$("#sample").onclick = () => replace() && loadSample().catch((e) => showError(e.message));
+$("#variant").onclick = () => { variant++; touch({ rough: false, now: true }); };
+$("#zoom").onclick = () => { $("#zoom").setAttribute("aria-pressed", document.body.classList.toggle("zoom")); toArea(); };
+for (const k of ["color", "ads", "size"]) $("#" + k).onchange = () => touch({ rough: false, now: true });
+$("#tabs").onclick = (e) => e.target.dataset.view && (document.body.dataset.view = e.target.dataset.view);
 $("#open").onclick = () => $("#open-dialog").showModal();
 $("#file").onchange = async (e) => { if (e.target.files[0]) $("#paste").value = await e.target.files[0].text(); };
 $("#open-go").onclick = () => $("#paste").value.trim() ? openText($("#paste").value) : ($("#open-error").textContent = "原稿を選ぶか、貼り付けてください。");
@@ -343,18 +435,28 @@ $("#copy").onclick = async () => {
   try { await navigator.clipboard.writeText(prompt()); $("#copied").textContent = "コピーしました。AIに貼り付けてください。"; }
   catch { download("ai-irai.txt", new Blob([prompt()], { type: "text/plain" })); $("#copied").textContent = "コピーできなかったので、ファイルに保存しました。"; }
 };
-$("#downloads").onclick = async (e) => {
-  const kind = e.target.dataset.kind;
-  if (!kind || busy) return;
-  setBusy(true);
-  showError();
-  showProgress("書き出しています");
+$("#save").addEventListener("click", async (e) => {
+  const kind = e.target.closest("button")?.dataset.kind;
+  if (!kind) return;
+  $("#save").open = false;
+  document.activeElement?.blur(); // 書いている途中の印を外す
+  if (kind === "md") return download("genkou.md", new Blob([markdown()], { type: "text/markdown" }));
+  if (unwritten() && !confirm(`まだ書いていない所が${BLANK}のまま入ります。使わない記事は削除できます。このまま保存しますか?`)) return;
   try {
+    await settle();
+    if (!$("#error").hidden) return;
+    status("busy", "書き出しています");
     for (const f of await call("export", { kind })) download(f.name, new Blob([f.data], { type: f.name.endsWith("pdf") ? "application/pdf" : "image/jpeg" }));
-  } catch (e) { showError(e.message); } finally { setBusy(false); }
-};
+    status("ok", "保存しました");
+  } catch (err) { showError(err.message); }
+});
 document.addEventListener("click", (e) => $$(".menu[open]").forEach((m) => m.contains(e.target) || (m.open = false)));
 
 let old;
 try { old = JSON.parse(localStorage.getItem(KEY)); } catch { /* 壊れていれば見本から始める */ }
-old?.articles?.some((a) => a.body) ? fill(old) : await loadSample();
+if (old?.articles?.some((a) => a.body)) {
+  openItem(fill(old)[0]);
+  touch({ now: true });
+} else {
+  await loadSample().catch((e) => showError(e.message));
+}

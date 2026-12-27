@@ -31,10 +31,11 @@ async function load() {
 }
 
 const work = {
-  render({ py, call }, { edition, option, files }) {
-    for (const [name, data] of files) py.FS.writeFile("/work/" + name, new Uint8Array(data));
+  photo: ({ py }, { name, data }) => py.FS.writeFile("/work/" + name, new Uint8Array(data)),
+  start: () => true,
+  render({ py, call }, { edition, option }) {
     const rep = call("render", JSON.stringify(edition), JSON.stringify(option));
-    rep.images = rep.images.map((p) => py.FS.readFile(p));
+    if (rep.images) rep.images = rep.images.map((p) => py.FS.readFile(p));
     return rep;
   },
   export: ({ py, call }, { kind }) => call("export", kind).map((p) => ({ name: p.split("/").pop(), data: py.FS.readFile(p) })),

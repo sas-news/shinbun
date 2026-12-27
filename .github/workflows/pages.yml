@@ -1,0 +1,38 @@
+name: demo
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      SHINBUN_FONTS: ${{ github.workspace }}/.fonts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libcairo2-dev libfreetype6
+      - uses: actions/cache@v6
+        with:
+          path: .fonts
+          key: noto-cjk-${{ hashFiles('src/shinbun/fonts.py') }}
+          enableCrossOsArchive: true
+      - run: uv run shinbun fonts
+      - run: uv run --with fonttools python web/build.py
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: out/site
+      - id: deploy
+        uses: actions/deploy-pages@v5

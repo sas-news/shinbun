@@ -270,6 +270,36 @@ def test_booklet_pdf(tmp_path, capsys):
         assert [dark(0, 0), dark(0, 1), dark(1, 0), dark(1, 1)] == [True, False, False, True]
 
 
+def test_memo_keeps_result(tmp_path):
+    """書きながら組み直しても、仕上がりは最初から組んだときと同じになる。"""
+    ed, base = load_edition(SAMPLE)
+    cfg, memo = load_config(), compose.Memo()
+    places = lambda pages: [p.places for p in pages]
+    lay = lambda e, m=None: compose.plan(e.model_copy(deep=True), cfg, base, 0, m)
+    assert places(lay(ed, memo)) == places(lay(ed))
+    ed.articles[0].body += "\n" + "段落を足して行数を変える。" * 8
+    memo.start(draft=True)
+    lay(ed, memo)
+    assert not memo.settled
+    n = 0
+    while True:                                    # 時間を区切っても、続きから進んで終わる
+        memo.start(seconds=.2)
+        n += 1
+        try:
+            got = lay(ed, memo)
+            break
+        except compose.Unfinished:
+            assert n < 200
+    assert n > 1 and places(got) == places(lay(ed))
+
+
+def test_areas_cover_articles():
+    ed, base = load_edition(SAMPLE)
+    rep = compose.build(ed, load_config(), base, None, areas=True)
+    assert {a["id"] for a in rep["articles"]} <= {a["id"] for a in rep["areas"]}
+    assert all(0 <= x and 0 <= y and x + w <= 1 and y + h <= 1 for a in rep["areas"] for x, y, w, h in a["rects"])
+
+
 def test_pure_drawing_matches_cairo(tmp_path):
     """Cairoを使わない書き出しでも、同じ紙面になる。"""
     import subprocess
