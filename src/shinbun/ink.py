@@ -6,10 +6,16 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
-import cairo
 import uharfbuzz as hb
 from PIL import Image, ImageOps
 from .text import HALF_START, Unit, units
+
+try:
+    if os.environ.get("SHINBUN_PURE"):
+        raise ImportError
+    import cairo
+except ImportError:                                  # ブラウザーなど。自前の書き出しで描く
+    from . import pdfdraw as cairo
 
 MM = 72 / 25.4
 
@@ -19,7 +25,7 @@ def _open_libs():
 
     書体をPDFに埋め込むにはこの2つが要る。Windowsのpycairoは外から呼べないので、字を輪郭で描く。
     """
-    if os.environ.get("SHINBUN_OUTLINE") or sys.platform == "win32":
+    if os.environ.get("SHINBUN_OUTLINE") or sys.platform == "win32" or not hasattr(cairo, "version"):
         return None
     if sys.platform == "darwin":
         names = [[f"{d}{n}" for d in ("/opt/homebrew/lib/", "/usr/local/lib/", "")]
@@ -142,6 +148,9 @@ class Ink:
             c.set_font_face(f.face)
             c.set_font_matrix(cairo.Matrix(xx=w, yy=h))
             (c.glyph_path if path else c.show_glyphs)([cairo.Glyph(*g) for g in gs])
+            return
+        if not path and hasattr(c, "outline_glyphs"):
+            c.outline_glyphs(f, w, h, gs)
             return
         for g, x, y in gs:
             c.save()

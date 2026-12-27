@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shinbun — 記事を書くと新聞になる</title>
+<meta name="description" content="記事を入力すると、日本の新聞の紙面に自動で組んでPDFにします。ブラウザーの中だけで動きます。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4'/><text x='16' y='24' font-size='21' fill='white' text-anchor='middle' font-family='serif' font-weight='bold'>新</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>shinbun</h1>
+  <p>記事を書くと、新聞の紙面になります。</p>
+  <a href="https://github.com/sas-news/shinbun">GitHub</a>
+</header>
+<main>
+  <form id="form" autocomplete="off">
+    <div class="bar">
+      <button type="button" id="blank">白紙から始める</button>
+      <button type="button" id="sample">見本に戻す</button>
+      <button type="button" id="ai">AIに書いてもらう</button>
+      <details class="menu"><summary>原稿ファイル</summary><div>
+        <button type="button" id="open">開く・貼り付ける</button>
+        <button type="button" id="save">保存する</button></div></details>
+    </div>
+
+    <fieldset class="paper">
+      <legend>新聞</legend>
+      <label class="wide">題字<input id="paper" maxlength="12"></label>
+      <label>日付<input id="date" type="date" required></label>
+      <label>号数<input id="number" type="number" min="1"></label>
+      <label class="wide">発行<input id="publisher" maxlength="24"></label>
+      <details class="wide"><summary>天気(4か所まで)</summary><div id="weather"></div></details>
+    </fieldset>
+
+    <div class="count"><h2>記事</h2><p id="total" role="status"></p></div>
+    <ol id="articles"></ol>
+    <button type="button" id="add">記事を足す</button>
+  </form>
+
+  <section id="result" aria-label="紙面">
+    <div class="make">
+      <button type="button" id="render" class="main">紙面を組む</button>
+      <button type="button" id="variant" hidden>別の割り付けにする</button>
+      <details class="menu"><summary>設定</summary><div>
+        <label><input type="checkbox" id="color"> 写真をカラーにする</label>
+        <label><input type="checkbox" id="ads" checked> 空いた所に見本の広告を入れる</label>
+        <label>大きさ <select id="size"><option value="a3">A3</option><option value="blanket">実物大(406×546mm)</option></select></label></div></details>
+    </div>
+    <p class="note" id="note">初回だけ、約30MBの読み込みがあります。原稿と写真は、どこにも送信されません。</p>
+    <div id="progress" hidden><progress max="5" value="0"></progress><p role="status"></p></div>
+    <p id="error" role="alert" hidden></p>
+    <div id="advice" hidden></div>
+    <div id="downloads" hidden>
+      <span>保存</span>
+      <button type="button" data-kind="pdf">PDF</button>
+      <button type="button" data-kind="a4">A4に分けて貼る</button>
+      <button type="button" data-kind="booklet">折って冊子に</button>
+      <button type="button" data-kind="jpg">画像</button>
+    </div>
+    <div id="pages"><figure><a href="sample/sample-page.jpg" target="_blank"><img src="sample/sample-page.jpg" alt="見本の1面" width="1169" height="1654"></a><figcaption>見本の1面(押すと大きく表示)</figcaption></figure></div>
+  </section>
+</main>
+
+<dialog id="open-dialog"><form method="dialog">
+  <h2>原稿を開く</h2>
+  <p>Markdownの原稿を選ぶか、AIの返事を貼り付けてください。今の入力は置き換わります。</p>
+  <input type="file" id="file" accept=".md,.txt,text/markdown,text/plain" aria-label="原稿ファイル">
+  <textarea id="paste" rows="10" aria-label="原稿の貼り付け" placeholder="# [トップ] 見出し"></textarea>
+  <p class="bad" id="open-error" role="alert"></p>
+  <div class="bar"><button type="button" class="main" id="open-go">読み込む</button><button>やめる</button></div>
+</form></dialog>
+
+<dialog id="ai-dialog"><form method="dialog">
+  <h2>AIに書いてもらう</h2>
+  <ol><li>載せたい話題か材料を書きます。</li><li>頼み方をコピーし、お使いのAIに貼り付けます。</li><li>返ってきた原稿を「読み込みへ進む」から貼り付けます。</li></ol>
+  <label>話題や材料<textarea id="topic" rows="4" placeholder="例: 町内会の夏祭り。8月2日、来場者は約300人、雨で花火は中止"></textarea></label>
+  <div class="bar"><button type="button" class="main" id="copy">頼み方をコピー</button><button type="button" id="to-open">読み込みへ進む</button><button>閉じる</button></div>
+  <p id="copied" role="status"></p>
+</form></dialog>
+
+<template id="article"><li>
+  <div class="head">
+    <label>種類<select data-k="kind"><option>トップ</option><option>準トップ</option><option selected>記事</option><option>短信</option><option>囲み</option><option>コラム</option><option>社説</option></select></label>
+    <label>面<select data-k="section"></select></label>
+    <span class="tools"><button type="button" data-do="up" aria-label="上へ動かす">↑</button><button type="button" data-do="down" aria-label="下へ動かす">↓</button><button type="button" data-do="remove">削除</button></span>
+  </div>
+  <label>見出し<input data-k="headline" placeholder="8〜12字。何がどうなったか"></label>
+  <label class="sub">脇見出し<input data-k="sub" placeholder="8〜16字。2本目は / で区切る"></label>
+  <label>本文<textarea data-k="body" rows="6" placeholder="大事なことから書きます。改行で段落が分かれます。"></textarea></label>
+  <p class="length"></p>
+  <div class="photo"><label class="file">写真を選ぶ<input type="file" accept="image/*"></label><img alt="" hidden><label class="caption" hidden>写真の説明<input data-k="caption"></label><button type="button" data-do="unphoto" hidden>写真を外す</button></div>
+</li></template>
+<script type="module" src="app.js"></script>
+</body>
+</html>

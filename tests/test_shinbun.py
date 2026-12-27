@@ -270,6 +270,24 @@ def test_booklet_pdf(tmp_path, capsys):
         assert [dark(0, 0), dark(0, 1), dark(1, 0), dark(1, 1)] == [True, False, False, True]
 
 
+def test_pure_drawing_matches_cairo(tmp_path):
+    """Cairoを使わない書き出しでも、同じ紙面になる。"""
+    import subprocess
+    import sys
+    import pypdfium2
+    from PIL import ImageChops, ImageStat
+    im = []
+    for pure in ("", "1"):
+        out = tmp_path / f"p{pure}.pdf"
+        subprocess.run([sys.executable, "-m", "shinbun.cli", "build", str(SAMPLE), "-o", str(out)], check=True,
+                       capture_output=True, env={**os.environ, "SHINBUN_PURE": pure})
+        with pypdfium2.PdfDocument(out) as d:
+            im.append([d[i].render(scale=1.5).to_pil().convert("L") for i in range(len(d))])
+    assert len(im[0]) == len(im[1]) == 2
+    for a, b in zip(*im):
+        assert ImageStat.Stat(ImageChops.difference(a, b)).mean[0] < 6
+
+
 def test_color_pages(tmp_path, capsys):
     """既定は白黒。選んだページの写真だけがカラーになる。"""
     from PIL import Image

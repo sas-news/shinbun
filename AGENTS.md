@@ -23,10 +23,25 @@ uv run pytest -n auto
 | `furniture.py` | 題字、欄外、天気、表、番組表、広告 |
 | `ink.py` | 書体の読み込みとCairoでの描画 |
 | `export.py` | 画像、貼り合わせ用の分割PDF、冊子の書き出し |
+| `pdfdraw.py` | Cairoの代わりの小さなPDF書き出し。ブラウザーで使う(`SHINBUN_PURE=1` で試せる)。Cairoの命令を新しく使うときは、ここにも足す |
 | `fonts.py` | 書体の取得 |
 | `cli.py` / `mcp_server.py` | 入口 |
 
 流れは、原稿 → `compose.plan`(割り付け) → `compose.Painter`(描画) → PDFと報告。
+
+## Webデモ(`web/`)
+
+ツール本体をブラウザーの中(Pyodide)で動かす静的なサイト。`build.py` が配布物を `out/site` に作る。
+
+```bash
+uv run --with fonttools python web/build.py
+```
+
+```bash
+python3 -m http.server 8123 --directory out/site
+```
+
+画面は `index.html` と `app.js`、組版は `worker.js` から `bridge.py` を通して呼ぶ。原稿と写真を外へ送らない。
 
 ## 約束ごと
 
